@@ -49,48 +49,9 @@ struct SavedJourneysScreen: View {
         NavigationStack {
             Group {
                 if rows.isEmpty {
-                    ContentUnavailableView {
-                        Label("No journeys saved", systemImage: "star")
-                    } description: {
-                        Text("Star a journey in the planner to find it here.")
-                    } actions: {
-                        Button("Back to map", action: onBack)
-                            .buttonStyle(.borderedProminent)
-                    }
+                    emptyState
                 } else {
-                    List {
-                        ForEach(days, id: \.self) { day in
-                            Section {
-                                ForEach(rows.filter { $0.dayKey == day }) { row in
-                                    Button {
-                                        onOpen(row.snapshot)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            Text("\(row.originName) → \(row.destinationName)")
-                                                .font(.headline)
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(2)
-                                            JourneyPreview(itinerary: row.itinerary, compact: false)
-                                        }
-                                        .padding(.vertical, 6)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("trips.saved.\(row.id)")
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                        Button("Remove", systemImage: "star.slash", role: .destructive) {
-                                            model.removeSavedJourney(id: row.id)
-                                        }
-                                        .disabled(model.savingJourney)
-                                    }
-                                }
-                            } header: {
-                                Text(rows.first(where: { $0.dayKey == day })?.dayLabel ?? "")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                        }
-                    }
-                    .listStyle(.insetGrouped)
+                    journeyList
                 }
             }
             .navigationTitle("Trips")
@@ -106,8 +67,69 @@ struct SavedJourneysScreen: View {
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .onAppear { model.pruneExpiredSavedJourneys() }
-        .onChange(of: scenePhase) { _, phase in
+        .catenaryOnChange(of: scenePhase) { _, phase in
             if phase == .active { model.pruneExpiredSavedJourneys() }
+        }
+    }
+
+    private var emptyState: some View {
+        CatenaryUnavailableView {
+            Label("No journeys saved", systemImage: "star")
+        } description: {
+            Text("Star a journey in the planner to find it here.")
+        } actions: {
+            Button("Back to map", action: onBack)
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    // Keep each level of the list separate so Swift can type-check it independently.
+    private var journeyList: some View {
+        List {
+            ForEach(days, id: \.self) { day in
+                journeySection(for: day)
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    private func journeySection(for day: String) -> some View {
+        let dayRows: [Row] = rows.filter { $0.dayKey == day }
+        let dayLabel: String = dayRows.first?.dayLabel ?? ""
+
+        return Section {
+            ForEach(dayRows) { row in
+                journeyRow(row)
+            }
+        } header: {
+            Text(dayLabel)
+                .font(.subheadline.weight(.semibold))
+        }
+    }
+
+    private func journeyRow(_ row: Row) -> some View {
+        Button {
+            onOpen(row.snapshot)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(row.originName) → \(row.destinationName)")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                JourneyPreview(itinerary: row.itinerary, compact: false)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("trips.saved.\(row.id)")
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                model.removeSavedJourney(id: row.id)
+            } label: {
+                Label("Remove", systemImage: "star.slash")
+            }
+            .disabled(model.savingJourney)
         }
     }
 }
