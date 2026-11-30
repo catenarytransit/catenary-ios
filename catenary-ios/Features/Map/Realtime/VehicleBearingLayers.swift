@@ -147,12 +147,19 @@ private func zoomExpression(_ stops: [Double: Double]) -> NSExpression {
 }
 
 private func offsetExpression(_ stops: [Double: Double]) -> NSExpression {
+    // MapLibre's expression-to-JSON conversion (`mgl_jsonExpressionObject`) only knows how to
+    // serialize NSArray/NSNumber/etc. stop values, not NSValue(cgVector:) — boxing offsets as
+    // NSValue here crashes with "unrecognized selector" once the style is materialized. A bare
+    // NSArray isn't enough either: the mbgl expression parser treats any array nested inside an
+    // expression as a potential sub-expression unless it's wrapped as ["literal", [...]], which
+    // only NSExpression's own conversion emits — so each stop value must itself be an
+    // NSExpression wrapping the [x, y] array, not the raw array.
     interpolatingExpression(
         expression: .zoomLevel,
         curveType: .linear,
         parameters: nil,
         stops: NSExpression(forConstantValue: stops.mapValues {
-            NSValue(cgVector: CGVector(dx: 0, dy: $0))
+            NSExpression(forConstantValue: [NSNumber(value: 0), NSNumber(value: $0)])
         })
     )
 }
