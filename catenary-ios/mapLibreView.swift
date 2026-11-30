@@ -47,13 +47,14 @@ private enum VehicleFeatureBuilder {
         } ?? ""
         let crowd = occupancySymbol(vehicle.occupancyStatus)
         let delay = delayLabel(vehicle.delay)
+        let bearing = normalizedBearing(vehicle.bearing)
 
         feature.attributes = [
             "selection_kind": "vehicle",
             "chateau": vehicle.chateauID,
             "route_type": Int(vehicle.routeType),
-            "bearing": vehicle.bearing ?? 0,
-            "has_bearing": vehicle.bearing != nil,
+            "bearing": bearing ?? 0,
+            "has_bearing": bearing != nil,
             "vehicle_id": vehicle.vehicleID ?? vehicle.id,
             "vehicle_label": vehicle.vehicleLabel ?? "",
             "vehicleIdLabel": vehicleLabel,
@@ -89,6 +90,12 @@ private enum VehicleFeatureBuilder {
             "start_date": vehicle.startDate ?? ""
         ]
         return feature
+    }
+
+    private static func normalizedBearing(_ bearing: Double?) -> Double? {
+        guard let bearing, bearing.isFinite else { return nil }
+        let wrapped = bearing.truncatingRemainder(dividingBy: 360)
+        return wrapped < 0 ? wrapped + 360 : wrapped
     }
 
     static func trajectory(_ vehicle: RealtimeTrajectoryVehicle, settings: AllLayerSettings) -> MLNPointFeature {
@@ -844,10 +851,15 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
            let destination = destination as? MLNSymbolStyleLayer {
             destination.iconImageName = source.iconImageName
             destination.iconRotation = source.iconRotation
+            destination.iconRotationAlignment = source.iconRotationAlignment
+            destination.iconPitchAlignment = source.iconPitchAlignment
             destination.iconAllowsOverlap = source.iconAllowsOverlap
+            destination.iconIgnoresPlacement = source.iconIgnoresPlacement
             destination.iconColor = source.iconColor
             destination.iconOffset = source.iconOffset
             destination.iconAnchor = source.iconAnchor
+            destination.iconScale = source.iconScale
+            destination.iconOpacity = source.iconOpacity
             destination.text = source.text
             destination.textColor = source.textColor
             destination.textFontSize = source.textFontSize
@@ -1994,6 +2006,16 @@ struct mapLibreView: View, Equatable {
             .minimumZoomLevel(1)
             .visible(viewobject.allLayerSettings.intercityrail.visiblerealtimedots)
 
+        vehicleBearingLayers(
+            source: source,
+            category: .intercityRail,
+            pointingIdentifier: LayersPerCategory.IntercityRail.Pointing,
+            shellIdentifier: LayersPerCategory.IntercityRail.PointingShell,
+            predicate: NSPredicate(format: "route_type == 2"),
+            darkMode: colorScheme == .dark,
+            visible: viewobject.allLayerSettings.intercityrail.visiblerealtimedots
+        )
+
         SymbolStyleLayer(identifier: LayersPerCategory.IntercityRail.Labeldots, source: source)
             .text(expression: NSExpression(format: "label_text"))
             .textFontNames(["Arimo-Medium"])
@@ -2023,6 +2045,16 @@ struct mapLibreView: View, Equatable {
             .predicate(NSPredicate(format: "route_type == 1 OR route_type == 12"))
             .minimumZoomLevel(6)
             .visible(viewobject.allLayerSettings.localrail.visiblerealtimedots)
+
+        vehicleBearingLayers(
+            source: source,
+            category: .metro,
+            pointingIdentifier: LayersPerCategory.Metro.Pointing,
+            shellIdentifier: LayersPerCategory.Metro.PointingShell,
+            predicate: NSPredicate(format: "route_type == 1 OR route_type == 12"),
+            darkMode: colorScheme == .dark,
+            visible: viewobject.allLayerSettings.localrail.visiblerealtimedots
+        )
 
         SymbolStyleLayer(identifier: LayersPerCategory.Metro.Labeldots, source: source)
             .text(expression: NSExpression(format: "label_text"))
@@ -2054,6 +2086,16 @@ struct mapLibreView: View, Equatable {
             .minimumZoomLevel(6.5)
             .visible(viewobject.allLayerSettings.localrail.visiblerealtimedots)
 
+        vehicleBearingLayers(
+            source: source,
+            category: .tram,
+            pointingIdentifier: LayersPerCategory.Tram.Pointing,
+            shellIdentifier: LayersPerCategory.Tram.PointingShell,
+            predicate: NSPredicate(format: "route_type == 0 OR route_type == 5"),
+            darkMode: colorScheme == .dark,
+            visible: viewobject.allLayerSettings.localrail.visiblerealtimedots
+        )
+
         SymbolStyleLayer(identifier: LayersPerCategory.Tram.Labeldots, source: source)
             .text(expression: NSExpression(format: "label_text"))
             .textFontNames(["Arimo-Medium"])
@@ -2083,6 +2125,16 @@ struct mapLibreView: View, Equatable {
             .predicate(NSPredicate(format: "route_type == 3 OR route_type == 11"))
             .minimumZoomLevel(9)
             .visible(viewobject.allLayerSettings.bus.visiblerealtimedots)
+
+        vehicleBearingLayers(
+            source: source,
+            category: .bus,
+            pointingIdentifier: LayersPerCategory.Bus.Pointing,
+            shellIdentifier: LayersPerCategory.Bus.PointingShell,
+            predicate: NSPredicate(format: "route_type == 3 OR route_type == 11"),
+            darkMode: colorScheme == .dark,
+            visible: viewobject.allLayerSettings.bus.visiblerealtimedots
+        )
 
         SymbolStyleLayer(identifier: LayersPerCategory.Bus.Labeldots, source: source)
             .text(expression: NSExpression(format: "label_text"))
@@ -2114,6 +2166,16 @@ struct mapLibreView: View, Equatable {
             .minimumZoomLevel(3)
             .visible(viewobject.allLayerSettings.other.visiblerealtimedots)
 
+        vehicleBearingLayers(
+            source: source,
+            category: .other,
+            pointingIdentifier: LayersPerCategory.Other.Pointing,
+            shellIdentifier: LayersPerCategory.Other.PointingShell,
+            predicate: otherPredicate,
+            darkMode: colorScheme == .dark,
+            visible: viewobject.allLayerSettings.other.visiblerealtimedots
+        )
+
         SymbolStyleLayer(identifier: LayersPerCategory.Other.Labeldots, source: source)
             .text(expression: NSExpression(format: "label_text"))
             .textFontNames(["Arimo-Medium"])
@@ -2143,6 +2205,16 @@ struct mapLibreView: View, Equatable {
             .predicate(NSPredicate(format: "route_type == 6"))
             .minimumZoomLevel(6.5)
             .visible(viewobject.allLayerSettings.other.visiblerealtimedots)
+
+        vehicleBearingLayers(
+            source: source,
+            category: .tram,
+            pointingIdentifier: LayersPerCategory.Other.Pointing + "_aerial",
+            shellIdentifier: LayersPerCategory.Other.PointingShell + "_aerial",
+            predicate: NSPredicate(format: "route_type == 6"),
+            darkMode: colorScheme == .dark,
+            visible: viewobject.allLayerSettings.other.visiblerealtimedots
+        )
 
         SymbolStyleLayer(identifier: LayersPerCategory.Other.Labeldots + "_aerial", source: source)
             .text(expression: NSExpression(format: "label_text"))
