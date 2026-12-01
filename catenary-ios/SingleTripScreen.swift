@@ -470,7 +470,7 @@ struct SingleTripScreen: View {
             return .railCategory
         case 0, 1, 5, 7, 12, 900:
             return .metroCategory
-        case 3, 11, 700:
+        case 3, 11, 200...209, 700:
             return .busCategory
         default:
             return .otherCategory

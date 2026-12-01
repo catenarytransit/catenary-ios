@@ -10,9 +10,10 @@ struct RouteClickLookup: Hashable {
     let localRail: Bool
     let intercityRail: Bool
     let other: Bool
+    let coach: Bool
 
     var hasEligibleLayers: Bool {
-        zoom >= 4 && (bus || localRail || intercityRail || other)
+        zoom >= 4 && (bus || localRail || intercityRail || other || coach)
     }
 }
 
@@ -45,7 +46,8 @@ enum RouteClickAPI {
             URLQueryItem(name: "bus", value: String(lookup.bus)),
             URLQueryItem(name: "local_rail", value: String(lookup.localRail)),
             URLQueryItem(name: "intercity_rail", value: String(lookup.intercityRail)),
-            URLQueryItem(name: "other", value: String(lookup.other))
+            URLQueryItem(name: "other", value: String(lookup.other)),
+            URLQueryItem(name: "coach", value: String(lookup.coach))
         ]
         guard let url = components.url else { throw URLError(.badURL) }
         var request = URLRequest(url: url)

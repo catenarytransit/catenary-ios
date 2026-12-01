@@ -163,6 +163,8 @@ private enum VehicleFeatureBuilder {
             return settings.intercityrail.labelrealtimedots
         case 0, 1, 5, 7, 12, 900:
             return settings.localrail.labelrealtimedots
+        case 200...209:
+            return settings.coach.labelrealtimedots
         case 3, 11, 700...799:
             return settings.bus.labelrealtimedots
         default:
@@ -411,6 +413,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         LayersPerCategory.Metro.Livedots,
         LayersPerCategory.Tram.Livedots,
         LayersPerCategory.Bus.Livedots,
+        LayersPerCategory.Coach.Livedots,
         LayersPerCategory.Other.Livedots,
         LayersPerCategory.Other.Livedots + "_aerial",
         LayersPerCategory.TrajectoryIntercityRail.Livedots,
@@ -423,6 +426,10 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         LayersPerCategory.Bus.LabelShapes,
         LayersPerCategory.Bus.Stops,
         LayersPerCategory.Bus.LabelStops,
+        LayersPerCategory.Coach.Shapes,
+        LayersPerCategory.Coach.LabelShapes,
+        LayersPerCategory.Coach.Stops,
+        LayersPerCategory.Coach.LabelStops,
         LayersPerCategory.IntercityRail.Shapes,
         LayersPerCategory.IntercityRail.LabelShapes,
         LayersPerCategory.IntercityRail.Stops,
@@ -467,6 +474,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
     // low zoom. Transit points have priority over POIs, POIs over route lines.
     private let shapeLayerIDs: Set<String> = [
         LayersPerCategory.Bus.Shapes, LayersPerCategory.Bus.LabelShapes,
+        LayersPerCategory.Coach.Shapes, LayersPerCategory.Coach.LabelShapes,
         LayersPerCategory.IntercityRail.Shapes, LayersPerCategory.IntercityRail.LabelShapes,
         LayersPerCategory.Metro.Shapes, LayersPerCategory.Metro.LabelShapes,
         LayersPerCategory.Tram.Shapes, LayersPerCategory.Tram.LabelShapes,
@@ -559,7 +567,8 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             bus: layerSettings.bus.shapes || layerSettings.bus.labelshapes,
             localRail: layerSettings.localrail.shapes || layerSettings.localrail.labelshapes,
             intercityRail: layerSettings.intercityrail.shapes || layerSettings.intercityrail.labelshapes,
-            other: layerSettings.other.shapes || layerSettings.other.labelshapes
+            other: layerSettings.other.shapes || layerSettings.other.labelshapes,
+            coach: layerSettings.coach.shapes || layerSettings.coach.labelshapes
         )
         let lookup: RouteClickLookup? = candidate.hasEligibleLayers ? candidate : nil
         guard !options.isEmpty || lookup != nil else { return }
@@ -1140,8 +1149,8 @@ struct mapLibreView: View, Equatable {
         format: "FUNCTION('#', 'stringByAppendingString:', text_color)"
     )
     
-    let isMetro = NSPredicate(format: "((ANY route_types == 1 OR ANY children_route_types == 1 OR ANY route_types == 12) AND osm_station_id == nil)")
-    let isTram = NSPredicate(format: "(ANY route_types == 0 OR ANY children_route_types == 0 OR ANY route_types == 5) AND NOT (ANY route_types == 1 OR ANY children_route_types == 1 OR ANY route_types == 12 OR osm_station_id == nil) AND osm_station_id == nil")
+    let isMetro = NSPredicate(format: "((ANY route_types == 1 OR ANY children_route_types == 1 OR ANY route_types == 7 OR ANY children_route_types == 7 OR ANY route_types == 12) AND osm_station_id == nil)")
+    let isTram = NSPredicate(format: "(ANY route_types == 0 OR ANY children_route_types == 0 OR ANY route_types == 5) AND NOT (ANY route_types == 1 OR ANY children_route_types == 1 OR ANY route_types == 7 OR ANY children_route_types == 7 OR ANY route_types == 12 OR osm_station_id == nil) AND osm_station_id == nil")
 
     
     let baseDisplayName = NSExpression(format: "displayname")
@@ -1320,6 +1329,32 @@ struct mapLibreView: View, Equatable {
             16: railInFrame ? 0.30 : 0.30
         ])
         
+        // Coach shapes are declared before bus so they draw underneath it. They are more
+        // prominent than bus when zoomed out and match its width and opacity from zoom 14.
+        let coachWidthStops = NSExpression(forConstantValue: [
+            5: 0.6, 8: 0.9, 11: 1.0, 14: 1.4, 16: 2.0
+        ])
+        let coachOpacityStops = NSExpression(forConstantValue: [
+            5: 0.3, 8: 0.5, 11: 0.5,
+            14: railInFrame ? 0.20 : 0.30,
+            16: railInFrame ? 0.30 : 0.30
+        ])
+        LineStyleLayer(
+                     identifier: LayersPerCategory.Coach.Shapes,
+                     source: shapeTileSources.coachSource(),
+                     sourceLayerIdentifier: "data")
+            .lineColor(expression: lineColorExpression)
+            .lineWidth(interpolatedBy: .zoomLevel,
+                         curveType: .linear,
+                         parameters: nil,
+                         stops: coachWidthStops)
+            .lineOpacity(interpolatedBy: .zoomLevel,
+                         curveType: .linear,
+                         parameters: nil,
+                         stops: coachOpacityStops)
+            .minimumZoomLevel(5)
+            .visible(viewobject.allLayerSettings.coach.shapes)
+
             LineStyleLayer(
                          identifier: LayersPerCategory.Bus.Shapes,
                          source: shapeTileSources.busSource(),
@@ -1360,6 +1395,28 @@ struct mapLibreView: View, Equatable {
             .minimumZoomLevel(railInFrame ? 13 : 11)
             .visible(viewobject.allLayerSettings.bus.labelshapes)
         
+        //COACH
+
+        SymbolStyleLayer(
+                     identifier: LayersPerCategory.Coach.LabelShapes,
+                     source: shapeTileSources.coachSource(),
+                     sourceLayerIdentifier: "data")
+            .text(expression: NSExpression(format: "route_label"))
+            .textColor(expression: lineTextColorExpression)
+            .symbolPlacement("line")
+            .symbolSpacing(250)
+            .textHaloBlur(0)
+            .textHaloWidth(2)
+            .textHaloColor(expression: lineColorExpression)
+            .textAllowsOverlap(false)
+            .textFontNames(["Arimo-Regular"])
+            .textFontSize(interpolatedBy: .zoomLevel,
+                         curveType: .linear,
+                         parameters: nil,
+                         stops: NSExpression(forConstantValue: [7: 6, 11: 8, 13: 10]))
+            .minimumZoomLevel(7)
+            .visible(viewobject.allLayerSettings.coach.labelshapes)
+
         //OTHER
         
         LineStyleLayer(
@@ -1379,7 +1436,7 @@ struct mapLibreView: View, Equatable {
         ))
         .minimumZoomLevel(1)
         .visible(viewobject.allLayerSettings.other.shapes)
-        .predicate(NSPredicate(format: "NOT ((chateau == %@) AND (stop_to_stop_generated == %@)) AND (route_type == 6 OR route_type == 7)", "schweiz", NSNumber(value: true))) //TODO: make sure this works ?? More of a guess
+        .predicate(NSPredicate(format: "NOT ((chateau == %@) AND (stop_to_stop_generated == %@)) AND route_type != 4", "schweiz", NSNumber(value: true)))
         
         LineStyleLayer (
                      identifier: LayersPerCategory.Other.FerryShapes,
@@ -1417,7 +1474,7 @@ struct mapLibreView: View, Equatable {
         .textHaloBlur(1)
         .minimumZoomLevel(3)
         .visible(viewobject.allLayerSettings.other.labelshapes)
-        .predicate(NSPredicate(format: "((route_type == 4) OR (route_type == 6) OR (route_type == 7)) AND NOT (chateau == %@ AND stop_to_stop_generated == YES)", "schweiz"))
+        .predicate(NSPredicate(format: "NOT (chateau == %@ AND stop_to_stop_generated == YES)", "schweiz"))
         
         //INTERCITY RAIL
         
@@ -1467,7 +1524,7 @@ struct mapLibreView: View, Equatable {
         .lineOpacity(1)
         .minimumZoomLevel(5)
         .visible(viewobject.allLayerSettings.localrail.shapes)
-        .predicate(NSPredicate(format: "(NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE)) AND (route_type == 1 OR route_type == 12)"))
+        .predicate(NSPredicate(format: "(NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE)) AND (route_type == 1 OR route_type == 7 OR route_type == 12)"))
         
         SymbolStyleLayer(
                      identifier: LayersPerCategory.Metro.LabelShapes,
@@ -1489,7 +1546,7 @@ struct mapLibreView: View, Equatable {
         .textHaloBlur(1)
         .minimumZoomLevel(6)
         .visible(viewobject.allLayerSettings.localrail.labelshapes)
-        .predicate(NSPredicate(format: "(NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE)) AND (route_type == 1 OR route_type == 12)"))
+        .predicate(NSPredicate(format: "(NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE)) AND (route_type == 1 OR route_type == 7 OR route_type == 12)"))
         
         ///TRAM: types 0 & 5, it seems
         ///(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' OR stop_to_stop_generated == TRUE))
@@ -1586,6 +1643,51 @@ struct mapLibreView: View, Equatable {
         .textAnchor("left")
         .visible(viewobject.allLayerSettings.bus.labelstops)
         
+        //coach
+
+        CircleStyleLayer(
+            identifier: LayersPerCategory.Coach.Stops,
+            source: shapeTileSources.coachStopsSource(),
+            sourceLayerIdentifier: "data")
+        .color(UIColor(red: 28/255, green: 38/255, blue: 54/255, alpha: 1))
+        .radius(
+            interpolatedBy: .zoomLevel,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [7: 1.2, 10: 2.5, 13: 4])
+        )
+        .strokeWidth(
+            interpolatedBy: .zoomLevel,
+            curveType: .linear,
+            parameters: nil,
+            stops: NSExpression(forConstantValue: [0: 1.0, 12: 1.4])
+        )
+        .strokeColor(expression: busStrokeColorExpression)
+        .circleOpacity(0.8)
+        .circleStrokeOpacity(expression: NSExpression(forMLNStepping: .zoomLevelVariable, from: NSExpression(forConstantValue: 0.6), stops: NSExpression(forConstantValue: [13: 0.8])))
+        .minimumZoomLevel(8)
+        .predicate(NSPredicate(format: "ANY route_types == 200 OR ANY children_route_types == 200"))
+        .visible(viewobject.allLayerSettings.coach.stops)
+
+        SymbolStyleLayer(
+            identifier: LayersPerCategory.Coach.LabelStops,
+            source: shapeTileSources.coachStopsSource(),
+            sourceLayerIdentifier: "data")
+        .text(expression: NSExpression(format: "displayname"))
+        .textFontNames(["Arimo-Medium"])
+        .textFontSize(interpolatedBy: .zoomLevel,
+                      curveType: .linear,
+                      parameters: nil,
+                      stops: NSExpression(forConstantValue: [9: 7, 13: 9, 16: 11]))
+        .textOffset(CGVector(dx: 0.5, dy: 0.5))
+        .textColor(colorScheme == .dark ? UIColor(red: 238/255, green: 230/255, blue: 254/255, alpha: 1) : UIColor(red: 42/255, green: 42/255, blue: 42/255, alpha: 1.0))
+        .textHaloColor(colorScheme == .dark ? UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1) : UIColor(red: 1, green: 1, blue: 1, alpha: 1))
+        .textHaloWidth(0.6)
+        .minimumZoomLevel(11)
+        .textAnchor("left")
+        .predicate(NSPredicate(format: "ANY route_types == 200 OR ANY children_route_types == 200"))
+        .visible(viewobject.allLayerSettings.coach.labelstops)
+
         //othere
         
         
@@ -1977,7 +2079,7 @@ struct mapLibreView: View, Equatable {
             format: "FUNCTION('#', 'stringByAppendingString:', \(colorScheme == .dark ? "contrastdarkmode" : "contrastlightmode"))"
         )
         let otherPredicate = NSPredicate(
-            format: "route_type != 0 AND route_type != 1 AND route_type != 2 AND route_type != 3 AND route_type != 5 AND route_type != 6 AND route_type != 11 AND route_type != 12"
+            format: "route_type != 0 AND route_type != 1 AND route_type != 2 AND route_type != 3 AND route_type != 5 AND route_type != 6 AND route_type != 7 AND route_type != 11 AND route_type != 12 AND route_type != 200"
         )
 
         CircleStyleLayer(identifier: LayersPerCategory.IntercityRail.Livedots, source: source)
@@ -2020,7 +2122,7 @@ struct mapLibreView: View, Equatable {
             .circleOpacity(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
                            stops: NSExpression(forConstantValue: [7: 0.8, 9: 1.0]))
             .circleStrokeOpacity(1)
-            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 12"))
+            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 7 OR route_type == 12"))
             .minimumZoomLevel(6)
             .visible(viewobject.allLayerSettings.localrail.visiblerealtimedots)
 
@@ -2036,7 +2138,7 @@ struct mapLibreView: View, Equatable {
             .textHaloBlur(1)
             .textAllowsOverlap(false)
             .textAnchor("left")
-            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 12"))
+            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 7 OR route_type == 12"))
             .minimumZoomLevel(8)
             .visible(viewobject.allLayerSettings.localrail.visiblerealtimedots)
 
@@ -2101,6 +2203,38 @@ struct mapLibreView: View, Equatable {
             .predicate(NSPredicate(format: "route_type == 3 OR route_type == 11"))
             .minimumZoomLevel(13)
             .visible(viewobject.allLayerSettings.bus.visiblerealtimedots)
+
+        CircleStyleLayer(identifier: LayersPerCategory.Coach.Livedots, source: source)
+            .color(expression: lineColorExpression)
+            .radius(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                    stops: NSExpression(forConstantValue: [6: 1.5, 9: 2.5, 13: 4.0, 16: 7.0]))
+            .strokeColor(dotStroke)
+            .strokeWidth(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                         stops: NSExpression(forConstantValue: [9: 0.5, 15: 0.9]))
+            .circleOpacity(0.8)
+            .circleStrokeOpacity(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                                 stops: NSExpression(forConstantValue: [6: 0.3, 9: 0.6, 13: 0.9]))
+            .predicate(NSPredicate(format: "route_type == 200"))
+            .minimumZoomLevel(6)
+            .visible(viewobject.allLayerSettings.coach.visiblerealtimedots)
+
+        SymbolStyleLayer(identifier: LayersPerCategory.Coach.Labeldots, source: source)
+            .text(expression: NSExpression(format: "label_text"))
+            .textFontNames(["Arimo-SemiBold"])
+            .textFontSize(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                          stops: NSExpression(forConstantValue: viewobject.allLayerSettings.coach.labelrealtimedots.headsign
+                              ? [9: 4, 11: 5, 12: 7, 13: 9, 15: 11]
+                              : [9: 5, 11: 7, 13: 10, 15: 13]))
+            .textOffset(CGVector(dx: 0.8, dy: 0.1))
+            .textColor(expression: labelColor)
+            .textHaloColor(labelHalo)
+            .textHaloWidth(colorScheme == .dark ? 2 : 1)
+            .textHaloBlur(1)
+            .textAllowsOverlap(false)
+            .textAnchor("left")
+            .predicate(NSPredicate(format: "route_type == 200"))
+            .minimumZoomLevel(10)
+            .visible(viewobject.allLayerSettings.coach.visiblerealtimedots)
 
         CircleStyleLayer(identifier: LayersPerCategory.Other.Livedots, source: source)
             .color(expression: lineColorExpression)
@@ -2175,7 +2309,7 @@ struct mapLibreView: View, Equatable {
             format: "FUNCTION('#', 'stringByAppendingString:', \(colorScheme == .dark ? "contrastdarkmode" : "contrastlightmode"))"
         )
         let otherPredicate = NSPredicate(
-            format: "route_type != 0 AND route_type != 1 AND route_type != 2 AND route_type != 3 AND route_type != 5 AND route_type != 6 AND route_type != 11 AND route_type != 12"
+            format: "route_type != 0 AND route_type != 1 AND route_type != 2 AND route_type != 3 AND route_type != 5 AND route_type != 6 AND route_type != 7 AND route_type != 11 AND route_type != 12 AND route_type != 200"
         )
 
         CircleStyleLayer(identifier: LayersPerCategory.TrajectoryIntercityRail.Livedots, source: source)
@@ -2219,7 +2353,7 @@ struct mapLibreView: View, Equatable {
             .circleOpacity(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
                            stops: NSExpression(forConstantValue: [7: 0.8, 9: 1.0]))
             .circleStrokeOpacity(1)
-            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 12"))
+            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 7 OR route_type == 12"))
             .minimumZoomLevel(6)
             .visible(viewobject.allLayerSettings.localrail.visiblerealtimedots)
 
@@ -2235,7 +2369,7 @@ struct mapLibreView: View, Equatable {
             .textHaloBlur(1)
             .textAllowsOverlap(false)
             .textAnchor("left")
-            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 12"))
+            .predicate(NSPredicate(format: "route_type == 1 OR route_type == 7 OR route_type == 12"))
             .minimumZoomLevel(6)
             .visible(viewobject.allLayerSettings.localrail.visiblerealtimedots
                      && viewobject.allLayerSettings.localrail.labeltrajectories)
