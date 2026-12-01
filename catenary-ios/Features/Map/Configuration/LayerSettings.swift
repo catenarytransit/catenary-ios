@@ -7,7 +7,7 @@ import Foundation
 
 struct AllLayerSettings: Codable, Equatable {
     var bus: LayerCategorySettings = LayerCategorySettings()
-    /// Coach shows vehicles and stops by default; its routes are off until the user opts in.
+    /// Coach is off until the user opts in, including its vehicles, routes and stops.
     var coach: LayerCategorySettings = LayerCategorySettings.coachDefault
     var localrail: LayerCategorySettings = LayerCategorySettings()
     var intercityrail: LayerCategorySettings = LayerCategorySettings(labelrealtimedots: LabelSettings(trip: true))
@@ -64,10 +64,13 @@ struct LayerCategorySettings: Codable, Equatable {
     var labelstops: Bool = true
     var labelrealtimedots: LabelSettings = LabelSettings()
 
-    /// Live vehicles and stops are shown; routes and route labels are off until opted in.
+    /// Everything is off until opted in: live vehicles, routes, stops and their labels.
     static let coachDefault = LayerCategorySettings(
+        visiblerealtimedots: false,
         labelshapes: false,
-        shapes: false
+        stops: false,
+        shapes: false,
+        labelstops: false
     )
 }
 
