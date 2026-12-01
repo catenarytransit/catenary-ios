@@ -11,7 +11,7 @@ enum VehicleBearingCategory {
     case other
 }
 
-/// The two bearing sprites and their zoom styling match catenary-compose's
+/// The two bearing sprites use Compose's assets and reduced zoom-dependent sizes from
 /// AddLiveDots.kt and LiveDotStyles.kt. The full 161-point canvas is intentional:
 /// its center is the vehicle position, with the north-facing pointer above it.
 /// Reference: catenary-compose ff986043c9e7a3df04f12f590975b3dc889d2584.
@@ -83,8 +83,8 @@ private extension VehicleBearingCategory {
             return VehicleBearingAppearance(
                 minimumZoom: 5,
                 scale: zoomExpression([
-                    4: 0.3, 6: 0.4, 8: 0.45, 9: 0.5,
-                    11: 0.6, 12: 0.7, 15: 0.8
+                    4: 0.15, 6: 0.2, 8: 0.225, 9: 0.25,
+                    11: 0.3, 12: 0.35, 15: 0.4
                 ]),
                 offset: offsetExpression([9: -6, 10: -5, 12: -4, 13: -3, 15: -2]),
                 shellOpacity: zoomExpression([9: 0.3, 11.5: 0.8]),
@@ -94,8 +94,8 @@ private extension VehicleBearingCategory {
             return VehicleBearingAppearance(
                 minimumZoom: 8,
                 scale: zoomExpression([
-                    4: 0.4, 6: 0.5, 8: 0.55, 9: 0.6,
-                    11: 0.7, 12: 0.8, 15: 0.9
+                    4: 0.2, 6: 0.25, 8: 0.275, 9: 0.3,
+                    11: 0.35, 12: 0.4, 15: 0.45
                 ]),
                 offset: offsetExpression([9: -5, 10: -5, 12: -5, 13: -5, 15: -5]),
                 shellOpacity: zoomExpression([9.8: 0.3, 11: 0.4, 11.5: 0.8]),
@@ -105,8 +105,8 @@ private extension VehicleBearingCategory {
             return VehicleBearingAppearance(
                 minimumZoom: 8,
                 scale: zoomExpression([
-                    4: 0.2, 6: 0.3, 8: 0.4, 9: 0.5,
-                    11: 0.6, 12: 0.7, 15: 0.8
+                    4: 0.1, 6: 0.15, 8: 0.2, 9: 0.25,
+                    11: 0.3, 12: 0.35, 15: 0.4
                 ]),
                 offset: offsetExpression([9: -6, 10: -5, 12: -4, 13: -4, 15: -4]),
                 shellOpacity: zoomExpression([
@@ -117,7 +117,7 @@ private extension VehicleBearingCategory {
         case .bus:
             return VehicleBearingAppearance(
                 minimumZoom: 12,
-                scale: zoomExpression([8: 0.3, 9: 0.4, 12: 0.5, 15: 0.6]),
+                scale: zoomExpression([8: 0.15, 9: 0.2, 12: 0.25, 15: 0.3]),
                 offset: offsetExpression([9: -4, 10: -5, 12: -5, 13: -5, 15: -5]),
                 shellOpacity: zoomExpression([9: 0.05, 10: 0.2, 12: 0.2, 15: 0.5]),
                 filledOpacity: NSExpression(forConstantValue: 0.4)
@@ -126,8 +126,8 @@ private extension VehicleBearingCategory {
             return VehicleBearingAppearance(
                 minimumZoom: 0,
                 scale: zoomExpression([
-                    4: 0.1, 6: 0.1, 8: 0.15, 9: 0.18,
-                    11: 0.2, 12: 0.25, 15: 0.5
+                    4: 0.05, 6: 0.05, 8: 0.075, 9: 0.09,
+                    11: 0.1, 12: 0.125, 15: 0.25
                 ]),
                 offset: offsetExpression([9: -20, 13: -20, 15: -20]),
                 shellOpacity: zoomExpression([9: 0.3, 11.5: 0.8]),
