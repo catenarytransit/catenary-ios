@@ -11,7 +11,7 @@ enum VehicleBearingCategory {
     case other
 }
 
-/// The two bearing sprites and their zoom styling match catenary-compose's
+/// The two bearing sprites and their category-specific zoom curves follow catenary-compose's
 /// AddLiveDots.kt and LiveDotStyles.kt. The full 161-point canvas is intentional:
 /// its center is the vehicle position, with the north-facing pointer above it.
 /// Reference: catenary-compose ff986043c9e7a3df04f12f590975b3dc889d2584.
@@ -82,7 +82,7 @@ private extension VehicleBearingCategory {
         case .intercityRail:
             return VehicleBearingAppearance(
                 minimumZoom: 5,
-                scale: zoomExpression([
+                scale: bearingScaleExpression([
                     4: 0.3, 6: 0.4, 8: 0.45, 9: 0.5,
                     11: 0.6, 12: 0.7, 15: 0.8
                 ]),
@@ -93,7 +93,7 @@ private extension VehicleBearingCategory {
         case .metro:
             return VehicleBearingAppearance(
                 minimumZoom: 8,
-                scale: zoomExpression([
+                scale: bearingScaleExpression([
                     4: 0.4, 6: 0.5, 8: 0.55, 9: 0.6,
                     11: 0.7, 12: 0.8, 15: 0.9
                 ]),
@@ -104,7 +104,7 @@ private extension VehicleBearingCategory {
         case .tram:
             return VehicleBearingAppearance(
                 minimumZoom: 8,
-                scale: zoomExpression([
+                scale: bearingScaleExpression([
                     4: 0.2, 6: 0.3, 8: 0.4, 9: 0.5,
                     11: 0.6, 12: 0.7, 15: 0.8
                 ]),
@@ -117,7 +117,7 @@ private extension VehicleBearingCategory {
         case .bus:
             return VehicleBearingAppearance(
                 minimumZoom: 12,
-                scale: zoomExpression([8: 0.3, 9: 0.4, 12: 0.5, 15: 0.6]),
+                scale: bearingScaleExpression([8: 0.3, 9: 0.4, 12: 0.5, 15: 0.6]),
                 offset: offsetExpression([9: -4, 10: -5, 12: -5, 13: -5, 15: -5]),
                 shellOpacity: zoomExpression([9: 0.05, 10: 0.2, 12: 0.2, 15: 0.5]),
                 filledOpacity: NSExpression(forConstantValue: 0.4)
@@ -125,7 +125,7 @@ private extension VehicleBearingCategory {
         case .other:
             return VehicleBearingAppearance(
                 minimumZoom: 0,
-                scale: zoomExpression([
+                scale: bearingScaleExpression([
                     4: 0.1, 6: 0.1, 8: 0.15, 9: 0.18,
                     11: 0.2, 12: 0.25, 15: 0.5
                 ]),
@@ -135,6 +135,16 @@ private extension VehicleBearingCategory {
             )
         }
     }
+}
+
+// The Compose style stops describe the desired visual sizes. The iOS native
+// symbol sprite renders larger at the same iconScale; compensate at the
+// bearing-only boundary so both the shell and fill stay aligned. Keep the
+// category/zoom curves in sync with Compose's LiveDotStyles.kt.
+private let iosBearingSpriteScale = 0.5
+
+private func bearingScaleExpression(_ composeStops: [Double: Double]) -> NSExpression {
+    zoomExpression(composeStops.mapValues { $0 * iosBearingSpriteScale })
 }
 
 private func zoomExpression(_ stops: [Double: Double]) -> NSExpression {
