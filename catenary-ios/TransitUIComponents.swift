@@ -5,6 +5,7 @@ enum TransitDisplayMode: String, CaseIterable, Hashable, Identifiable {
     case rail
     case metro
     case bus
+    case coach
     case other
 
     var id: String { rawValue }
@@ -14,6 +15,7 @@ enum TransitDisplayMode: String, CaseIterable, Hashable, Identifiable {
         case .rail: return "Rail"
         case .metro: return "Metro/Tram"
         case .bus: return "Bus"
+        case .coach: return "Coach"
         case .other: return "Other"
         }
     }
@@ -23,12 +25,15 @@ enum TransitDisplayMode: String, CaseIterable, Hashable, Identifiable {
         case .rail: return "train.side.front.car"
         case .metro: return "tram.fill"
         case .bus: return "bus.fill"
+        case .coach: return "bus.doubledecker.fill"
         case .other: return "ferry.fill"
         }
     }
 
     static func from(routeType: Int?) -> TransitDisplayMode {
         switch routeType {
+        case let type? where (200...209).contains(type):
+            return .coach
         case 3, 11, 700:
             return .bus
         case 0, 1, 5, 7, 12, 900:

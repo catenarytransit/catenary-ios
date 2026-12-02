@@ -171,6 +171,7 @@ enum StopTransitMode: String, CaseIterable, Identifiable, Sendable {
     case rail
     case metro
     case bus
+    case coach
     case other
 
     var id: String { rawValue }
@@ -180,6 +181,7 @@ enum StopTransitMode: String, CaseIterable, Identifiable, Sendable {
         case .rail: return "Rail"
         case .metro: return "Metro & tram"
         case .bus: return "Bus"
+        case .coach: return "Coach"
         case .other: return "Other"
         }
     }
@@ -189,6 +191,7 @@ enum StopTransitMode: String, CaseIterable, Identifiable, Sendable {
         case .rail: return "tram.fill.tunnel"
         case .metro: return "lightrail.fill"
         case .bus: return "bus.fill"
+        case .coach: return "bus.doubledecker.fill"
         case .other: return "ferry.fill"
         }
     }
@@ -199,6 +202,8 @@ enum StopTransitMode: String, CaseIterable, Identifiable, Sendable {
             return .rail
         case 0, 1, 5, 7, 12, 900:
             return .metro
+        case let type? where (200...209).contains(type):
+            return .coach
         case 3, 11, 700:
             return .bus
         default:

@@ -367,6 +367,9 @@ struct LayerSelectorSheet: View {
             Tab("Bus", systemImage: "bus.fill", value: "Bus") {
                 layerTabView(layerSettings: $viewobject.allLayerSettings.bus)
             }
+            Tab("Coach", systemImage: "bus.doubledecker.fill", value: "Coach") {
+                layerTabView(layerSettings: $viewobject.allLayerSettings.coach)
+            }
             Tab("Other", systemImage: "ferry.fill", value: "Other") {
                 layerTabView(layerSettings: $viewobject.allLayerSettings.other)
             }
@@ -393,6 +396,12 @@ struct LayerSelectorSheet: View {
                     Label("Bus", systemImage: "bus.fill")
                 }
                 .tag("Bus")
+
+            layerTabView(layerSettings: $viewobject.allLayerSettings.coach)
+                .tabItem {
+                    Label("Coach", systemImage: "bus.doubledecker.fill")
+                }
+                .tag("Coach")
 
             layerTabView(layerSettings: $viewobject.allLayerSettings.other)
                 .tabItem {

@@ -293,8 +293,9 @@ private enum SelectionRouteCategory: Hashable {
     case tram
     case other
     case bus
+    case coach
 
-    static let displayOrder: [SelectionRouteCategory] = [.rail, .metro, .tram, .other, .bus]
+    static let displayOrder: [SelectionRouteCategory] = [.rail, .metro, .tram, .other, .bus, .coach]
 
     var title: LocalizedStringKey {
         switch self {
@@ -303,6 +304,7 @@ private enum SelectionRouteCategory: Hashable {
         case .tram: return "Tram"
         case .other: return "Other"
         case .bus: return "Bus"
+        case .coach: return "Coach"
         }
     }
 
@@ -312,7 +314,7 @@ private enum SelectionRouteCategory: Hashable {
         case .metro: return .metroCategory
         case .tram: return .tramCategory
         case .other: return .otherCategory
-        case .bus: return .busCategory
+        case .bus, .coach: return .busCategory
         }
     }
 }
@@ -337,6 +339,8 @@ private extension MapSelectionSelector {
             return .metro
         case 0:
             return .tram
+        case let type? where (200...209).contains(type):
+            return .coach
         case 3, 11, 700:
             return .bus
         default:
@@ -368,7 +372,7 @@ private func modeColour(_ routeType: Int?) -> Color {
     switch StopTransitMode.from(routeType: routeType) {
     case .rail: return .railCategory
     case .metro: return .metroCategory
-    case .bus: return .busCategory
+    case .bus, .coach: return .busCategory
     case .other: return .otherCategory
     }
 }
