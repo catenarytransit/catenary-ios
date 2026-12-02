@@ -11,8 +11,10 @@ struct ShapeSources {
     static var localcityrailshapes = URL(string: "https://birch2.catenarymaps.org/shapes_local_rail")!
     static var othershapes = URL(string: "https://birch3.catenarymaps.org/shapes_ferry")!
     static var busshapes = URL(string: "https://birch4.catenarymaps.org/shapes_bus")!
+    static var coachshapes = URL(string: "https://birch4.catenarymaps.org/shapes_coach")!
 
     static var busstops = URL(string: "https://birch6.catenarymaps.org/busstops")!
+    static var coachstops = URL(string: "https://birch6.catenarymaps.org/coachstops")!
     static var stationfeatures = URL(string: "https://birch7.catenarymaps.org/station_features")!
     static var railstops = URL(string: "https://birch5.catenarymaps.org/railstops")!
     static var otherstops = URL(string: "https://birch8.catenarymaps.org/otherstops")!
@@ -47,6 +49,20 @@ enum shapeTileSources {
         MLNVectorTileSource(
             identifier: "buslayer",
             configurationURL: ShapeSources.busshapes
+        )
+    }
+
+    static func coachSource() -> MLNVectorTileSource {
+        MLNVectorTileSource(
+            identifier: "coachlayer",
+            configurationURL: ShapeSources.coachshapes
+        )
+    }
+
+    static func coachStopsSource() -> MLNVectorTileSource {
+        MLNVectorTileSource(
+            identifier: "coachstops",
+            configurationURL: ShapeSources.coachstops
         )
     }
 
