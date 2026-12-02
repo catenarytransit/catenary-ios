@@ -22,6 +22,7 @@ struct EachChateauResponseV2: Decodable {
 struct PositionDataCategoryV2: Decodable {
     let metro: EachCategoryPayloadV2?
     let bus: EachCategoryPayloadV2?
+    let coach: EachCategoryPayloadV2?
     let rail: EachCategoryPayloadV2?
     let other: EachCategoryPayloadV2?
 }
@@ -251,6 +252,7 @@ final class RealtimeVehicles: ObservableObject {
             guard let cats = chateauResp.categories else { continue }
             changed = applyCategory(chateauID, "metro", cats.metro) || changed
             changed = applyCategory(chateauID, "bus", cats.bus) || changed
+            changed = applyCategory(chateauID, "coach", cats.coach) || changed
             changed = applyCategory(chateauID, "rail", cats.rail) || changed
             changed = applyCategory(chateauID, "other", cats.other) || changed
         }
@@ -516,11 +518,13 @@ final class RealtimeVehicles: ObservableObject {
 
         // Zoom-based category filter + toggle gate
         //   - bus only at zoom >= 8 (massive volume otherwise)
+        //   - coach at zoom >= 6 (sparse intercity vehicles, same tile level as metro)
         //   - rail at zoom >= 3
         //   - metro at zoom >= 4
         //   - other at zoom >= 3
         var categories: [String] = []
         if layerSettings.bus.visiblerealtimedots          && currentZoom >= 8 { categories.append("bus") }
+        if layerSettings.coach.visiblerealtimedots        && currentZoom >= 6 { categories.append("coach") }
         if layerSettings.intercityrail.visiblerealtimedots && currentZoom >= 3 { categories.append("rail") }
         if layerSettings.localrail.visiblerealtimedots    && currentZoom >= 4 { categories.append("metro") }
         if layerSettings.other.visiblerealtimedots        && currentZoom >= 3 { categories.append("other") }
@@ -571,6 +575,7 @@ final class RealtimeVehicles: ObservableObject {
     private static func zoomLevel(for category: String) -> UInt8 {
         switch category {
         case "bus": return 12
+        case "coach": return 8
         case "metro": return 8
         case "rail": return 7
         case "other": return 5
@@ -584,6 +589,7 @@ final class RealtimeVehicles: ObservableObject {
     ) -> BoundsInputPerLevel? {
         switch category {
         case "bus": return boundsInput.level12
+        case "coach": return boundsInput.level8
         case "metro": return boundsInput.level8
         case "rail": return boundsInput.level7
         case "other": return boundsInput.level5
