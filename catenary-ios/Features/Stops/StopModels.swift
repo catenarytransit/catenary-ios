@@ -202,7 +202,7 @@ enum StopTransitMode: String, CaseIterable, Identifiable, Sendable {
             return .rail
         case 0, 1, 5, 7, 12, 900:
             return .metro
-        case 200...209:
+        case let type? where (200...209).contains(type):
             return .coach
         case 3, 11, 700:
             return .bus

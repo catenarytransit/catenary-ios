@@ -32,7 +32,7 @@ enum TransitDisplayMode: String, CaseIterable, Hashable, Identifiable {
 
     static func from(routeType: Int?) -> TransitDisplayMode {
         switch routeType {
-        case 200...209:
+        case let type? where (200...209).contains(type):
             return .coach
         case 3, 11, 700:
             return .bus

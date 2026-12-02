@@ -339,7 +339,7 @@ private extension MapSelectionSelector {
             return .metro
         case 0:
             return .tram
-        case 200...209:
+        case let type? where (200...209).contains(type):
             return .coach
         case 3, 11, 700:
             return .bus
