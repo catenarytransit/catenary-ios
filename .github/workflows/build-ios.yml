@@ -59,6 +59,11 @@ jobs:
       - name: Verify departure route filters
         run: Tests/DepartureFilters/run.sh
 
+      - name: Verify evacuation source detail mapping
+        run: |
+          swiftc catenary-ios/Features/Map/Models/EvacuationDetails.swift Tests/EvacuationDetails/main.swift -o "$RUNNER_TEMP/evacuation-details-tests"
+          "$RUNNER_TEMP/evacuation-details-tests"
+
       - name: Verify nearby departure WebSocket contracts
         run: bash Tests/NearbyDepartures/run.sh
 

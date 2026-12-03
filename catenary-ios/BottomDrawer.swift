@@ -355,6 +355,10 @@ private struct CatenaryStackDestinationView: View {
         case .settings:
             SettingsScreen()
 
+        case let .evacuation(details):
+            EvacuationDetailsScreen(details: details)
+                .id(destination.id)
+
         case let .osmItem(osmID, osmClass, osmType, name, latitude, longitude):
             OSMItemScreen(
                 osmID: osmID,
@@ -407,6 +411,7 @@ private struct StackDestinationSummary: View {
         case .nearbyDepartures: return L10n.string("Nearby departures")
         case .mapSelectionScreen: return L10n.string("Selection")
         case .tripPlanner: return L10n.string("Directions")
+        case .evacuation: return L10n.string("Evacuation")
         case .settings: return L10n.string("Settings")
         case .block: return L10n.string("Block")
         case .osmItem: return L10n.string("Map item")
@@ -445,6 +450,8 @@ private struct StackDestinationSummary: View {
                 ("Latitude", latitude.map { String($0) }), ("Longitude", longitude.map { String($0) }),
                 ("Time", time.map { String($0) })
             ])
+        case let .evacuation(details):
+            return [("Status", details.status), ("Source", details.source.name)]
         case .mapSelectionScreen, .settings, .tripPlanner:
             return []
         }
