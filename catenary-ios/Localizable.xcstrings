@@ -1561,6 +1561,16 @@
         }
       }
     },
+    "%@ → %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ → %2$@"
+          }
+        }
+      }
+    },
     "%@: %lld min" : {
       "localizations" : {
         "en" : {
@@ -1733,9 +1743,6 @@
         }
       }
     },
-    "%lld min" : {
-
-    },
     "%lld ms" : {
       "localizations" : {
         "bg" : {
@@ -1892,6 +1899,16 @@
     },
     "%lld stops" : {
 
+    },
+    "%lld stops · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld stops · %2$@"
+          }
+        }
+      }
     },
     "%lld′" : {
 
@@ -2051,6 +2068,9 @@
           }
         }
       }
+    },
+    "0 stops · %@" : {
+
     },
     "A–Z" : {
       "comment" : "A label for sorting nearby stations alphabetically by name.",
@@ -4140,6 +4160,12 @@
         }
       }
     },
+    "As destination" : {
+
+    },
+    "As origin" : {
+
+    },
     "At stop" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4302,6 +4328,9 @@
       }
     },
     "Back" : {
+
+    },
+    "Back to map" : {
 
     },
     "Block" : {
@@ -10594,9 +10623,6 @@
         }
       }
     },
-    "Find journeys" : {
-
-    },
     "Full" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11080,6 +11106,9 @@
         }
       }
     },
+    "Hide stops" : {
+
+    },
     "Holiday" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11404,9 +11433,6 @@
           }
         }
       }
-    },
-    "Journeys" : {
-
     },
     "Label interpolated trajectories" : {
       "extractionState" : "manual",
@@ -13018,9 +13044,6 @@
         }
       }
     },
-    "List" : {
-
-    },
     "Live" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13500,6 +13523,9 @@
       }
     },
     "Loading routes…" : {
+
+    },
+    "Loading search results" : {
 
     },
     "Loading trip" : {
@@ -17370,6 +17396,9 @@
     "No journeys found. Try another time or increase the access limits." : {
 
     },
+    "No journeys saved" : {
+
+    },
     "No nearby departures" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18013,6 +18042,9 @@
           }
         }
       }
+    },
+    "Not serviced" : {
+
     },
     "Now" : {
       "extractionState" : "manual",
@@ -19301,6 +19333,9 @@
           }
         }
       }
+    },
+    "Opens your saved trips in a full-screen view" : {
+
     },
     "Origin" : {
 
@@ -23160,6 +23195,9 @@
         }
       }
     },
+    "Remove" : {
+
+    },
     "Replacement stop" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23481,6 +23519,9 @@
           }
         }
       }
+    },
+    "Reset route filters" : {
+
     },
     "Resize drawer" : {
       "comment" : "An accessibility label for the resize handle in the drawer.",
@@ -24767,6 +24808,9 @@
           }
         }
       }
+    },
+    "Saved trips" : {
+
     },
     "Scroll to current stop" : {
       "extractionState" : "manual",
@@ -27661,6 +27705,9 @@
         }
       }
     },
+    "Show stops" : {
+
+    },
     "Show train countdowns under 1 hour" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28621,6 +28668,9 @@
           }
         }
       }
+    },
+    "Star a journey in the planner to find it here." : {
+
     },
     "Start date" : {
       "extractionState" : "manual",
@@ -32811,9 +32861,6 @@
         }
       }
     },
-    "Transfer stops" : {
-
-    },
     "Travel options" : {
 
     },
@@ -33138,6 +33185,9 @@
           }
         }
       }
+    },
+    "Trip info" : {
+
     },
     "trip subscription" : {
       "extractionState" : "manual",
@@ -34104,6 +34154,9 @@
           }
         }
       }
+    },
+    "Trips" : {
+
     },
     "Try again" : {
 
