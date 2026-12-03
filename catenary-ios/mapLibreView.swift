@@ -536,6 +536,20 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             .filter { seen.insert($0.id).inserted }
 
         if options.isEmpty {
+            // Match Compose: transit points and directions endpoint picking keep
+            // priority. Query only actual rendered evacuation labels, never the
+            // broad polygon fills, before POI or route-line lookup.
+            if let details = evacuationDetails(at: hitArea, mapView: mapView) {
+                let destination = CatenaryStackItem.evacuation(details: details)
+                if navigator.currentStackItem == destination { return }
+                if case .evacuation? = navigator.currentStackItem {
+                    navigator.replaceTopFromMap(with: destination)
+                } else {
+                    navigator.pushFromMap(destination)
+                }
+                return
+            }
+
             // A labelled POI icon takes precedence over lines underneath it.
             let poiFeatures = mapView.visibleFeatures(
                 in: hitArea, inStyleLayersWithIdentifiers: poiLayerIDs, predicate: nil
@@ -585,6 +599,22 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         } else {
             navigator.pushFromMap(destination)
         }
+    }
+
+    private func evacuationDetails(at hitArea: CGRect, mapView: MLNMapView) -> EvacuationDetails? {
+        guard let style = mapView.style else { return nil }
+        // Native query results do not carry a style-layer ID. Query individually
+        // so the exact selected feed is always known, even when schemas overlap.
+        for source in EvacuationSource.hitTestOrder {
+            guard let layer = style.layer(withIdentifier: source.labelLayerID), layer.isVisible else { continue }
+            let features = mapView.visibleFeatures(in: hitArea,
+                inStyleLayersWithIdentifiers: Set([source.labelLayerID]), predicate: nil)
+            if let feature = features.first {
+                return EvacuationDetails.from(source: source, properties: feature.attributes,
+                                              featureIdentifier: feature.identifier)
+            }
+        }
+        return nil
     }
 
     private func makeOption(from feature: MLNFeature) -> MapSelectionOption? {
@@ -827,6 +857,14 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         destination.minimumZoomLevel = source.minimumZoomLevel
         destination.maximumZoomLevel = source.maximumZoomLevel
 
+        if let source = source as? MLNFillStyleLayer,
+           let destination = destination as? MLNFillStyleLayer {
+            destination.fillColor = source.fillColor
+            destination.fillOutlineColor = source.fillOutlineColor
+            destination.fillOpacity = source.fillOpacity
+            destination.predicate = source.predicate
+            return
+        }
         if let source = source as? MLNLineStyleLayer,
            let destination = destination as? MLNLineStyleLayer {
             destination.lineColor = source.lineColor

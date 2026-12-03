@@ -14,6 +14,8 @@ import UIKit
 
 enum WildfireMapIdentifiers {
     static let evacuationCASource = "wildfire-evacuation-ca"
+    static let originalEvacuationCASource = "wildfire-evacuation-ca-original"
+    static let manualEvacuationSource = "wildfire-evacuation-manual"
     static let losAngelesEvacuationSource = "wildfire-los-angeles-evacuation"
     static let fireNamesSource = "firenames"
     static let modisSource = "wildfire-modis"
@@ -21,12 +23,6 @@ enum WildfireMapIdentifiers {
 }
 
 private enum WildfireMapURLs {
-    static let evacuationCA = URL(
-        string: "https://fireboundscache.catenarymaps.org/data/ca_evacuations.json"
-    )!
-    static let losAngelesEvacuation = URL(
-        string: "https://fireboundscache.catenarymaps.org/data/los_angeles_evac.json"
-    )!
     static let watchDutyEvents = URL(
         string: "https://fireboundscache.catenarymaps.org/data/watchduty_events.json"
     )!
@@ -156,16 +152,6 @@ func wildfireMapLayers(
     fireFeatures: [MLNPointFeature],
     darkMode: Bool
 ) -> some StyleLayerCollection {
-    let evacuationCASource = MLNShapeSource(
-        identifier: WildfireMapIdentifiers.evacuationCASource,
-        url: WildfireMapURLs.evacuationCA,
-        options: nil
-    )
-    let losAngelesEvacuationSource = MLNShapeSource(
-        identifier: WildfireMapIdentifiers.losAngelesEvacuationSource,
-        url: WildfireMapURLs.losAngelesEvacuation,
-        options: nil
-    )
     let modisSource = MLNShapeSource(
         identifier: WildfireMapIdentifiers.modisSource,
         url: WildfireMapURLs.modis,
@@ -182,81 +168,21 @@ func wildfireMapLayers(
         }
     }
 
-    let evacuationTextColor = darkMode
-        ? UIColor(red: 0xCC / 255, green: 0xAA / 255, blue: 0xAA / 255, alpha: 1)
-        : UIColor(red: 0xCC / 255, green: 0, blue: 0, alpha: 1)
     let fireTextColor = darkMode
         ? UIColor(red: 1, green: 0xAA / 255, blue: 0xAA / 255, alpha: 1)
         : UIColor(red: 0xAA / 255, green: 0, blue: 0, alpha: 1)
     let labelHaloColor = darkMode
         ? UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.85)
         : UIColor(white: 1, alpha: 0.85)
-    let evacuationFill = UIColor(red: 0xDD / 255, green: 0x33 / 255, blue: 0, alpha: 1)
     let orangeFire = UIColor(red: 1, green: 0x75 / 255, blue: 0x1F / 255, alpha: 1)
     let redFire = UIColor(red: 1, green: 0x1A / 255, blue: 0x1A / 255, alpha: 1)
 
-    FillStyleLayer(identifier: "evacuation_ca_fire_bounds", source: evacuationCASource)
-        .fillColor(evacuationFill)
-        .fillOpacity(
-            interpolatedBy: .zoomLevel,
-            curveType: .linear,
-            parameters: nil,
-            stops: NSExpression(forConstantValue: [
-                9: 0.3,
-                12: 0.2,
-                15: 0.2,
-                16: 0.15
-            ])
-        )
-        .minimumZoomLevel(5)
-
-    SymbolStyleLayer(identifier: "evacuation_ca_fire_txt", source: evacuationCASource)
-        .text(expression: NSExpression(format: "zone_status"))
-        .textFontNames(["Arimo-Bold"])
-        .textFontSize(
-            interpolatedBy: .zoomLevel,
-            curveType: .linear,
-            parameters: nil,
-            stops: NSExpression(forConstantValue: [7: 8, 9: 13])
-        )
-        .textColor(evacuationTextColor)
-        .textHaloColor(labelHaloColor)
-        .textHaloWidth(0.8)
-        .minimumZoomLevel(6)
-
-    FillStyleLayer(
-        identifier: "los_angeles_city_fire_evac_bounds",
-        source: losAngelesEvacuationSource
-    )
-    .fillColor(evacuationFill)
-    .fillOpacity(
-        interpolatedBy: .zoomLevel,
-        curveType: .linear,
-        parameters: nil,
-        stops: NSExpression(forConstantValue: [
-            9: 0.2,
-            12: 0.1,
-            15: 0.1
-        ])
-    )
-    .minimumZoomLevel(5)
-
-    SymbolStyleLayer(
-        identifier: "los_angeles_city_fire_evac_txt",
-        source: losAngelesEvacuationSource
-    )
-    .text(expression: NSExpression(format: "Label"))
-    .textFontNames(["Arimo-Bold"])
-    .textFontSize(
-        interpolatedBy: .zoomLevel,
-        curveType: .linear,
-        parameters: nil,
-        stops: NSExpression(forConstantValue: [7: 8, 9: 12.5])
-    )
-    .textColor(evacuationTextColor)
-    .textHaloColor(labelHaloColor)
-    .textHaloWidth(0.8)
-    .minimumZoomLevel(6)
+    // The existing combined feed keeps its persistent native source ID.
+    // Add the original statewide and manual feeds to match web parity.
+    evacuationLayers(source: .statewide, identifier: WildfireMapIdentifiers.originalEvacuationCASource, darkMode: darkMode)
+    evacuationLayers(source: .combined, identifier: WildfireMapIdentifiers.evacuationCASource, darkMode: darkMode)
+    evacuationLayers(source: .losAngeles, identifier: WildfireMapIdentifiers.losAngelesEvacuationSource, darkMode: darkMode)
+    evacuationLayers(source: .manual, identifier: WildfireMapIdentifiers.manualEvacuationSource, darkMode: darkMode)
 
     SymbolStyleLayer(identifier: "firenameslabelwd", source: fireNamesSource)
 //        .iconImage(
@@ -361,4 +287,66 @@ private func wildfireFlameImage(pointSize: CGFloat) -> UIImage {
         UIColor(red: 1, green: 0x33 / 255, blue: 0, alpha: 1),
         renderingMode: .alwaysOriginal
     )
+}
+
+// Status-specific colors and smaller low-zoom text follow Compose. Preserve
+// lifted/advisory semantics from web, and never color an unknown status as an order.
+private func evacuationColor(_ source: EvacuationSource, order: UIColor, warning: UIColor,
+                             lifted: UIColor, neutral: UIColor) -> NSExpression {
+    func matching(_ values: [String], color: UIColor, otherwise: NSExpression) -> NSExpression {
+        NSExpression(forConditional: NSPredicate(format: "%K IN %@", source.statusKey, values),
+                     trueExpression: NSExpression(forConstantValue: color), falseExpression: otherwise)
+    }
+    return matching(source.orderValues, color: order,
+        otherwise: matching(source.warningValues, color: warning,
+            otherwise: matching(source.liftedValues, color: lifted,
+                otherwise: NSExpression(forConstantValue: neutral))))
+}
+
+@MapViewContentBuilder
+private func evacuationLayers(source: EvacuationSource, identifier: String, darkMode: Bool) -> some StyleLayerCollection {
+    let nativeSource = MLNShapeSource(identifier: identifier, url: source.feedURL, options: nil)
+    let statusExpression = NSExpression(forKeyPath: source.statusKey)
+    let orderColor = UIColor(red: 0xDD / 255, green: 0x33 / 255, blue: 0, alpha: 1)
+    let warningColor = UIColor(red: 1, green: 0xC1 / 255, blue: 0x07 / 255, alpha: 1)
+    let greenColor = UIColor(red: 0x10 / 255, green: 0xB0 / 255, blue: 0, alpha: 1)
+    let textOrder = darkMode ? UIColor(red: 1, green: 0.66, blue: 0.66, alpha: 1)
+        : UIColor(red: 0.8, green: 0, blue: 0, alpha: 1)
+    let textWarning = darkMode ? UIColor(red: 1, green: 0.84, blue: 0.31, alpha: 1)
+        : UIColor(red: 0.56, green: 0.39, blue: 0, alpha: 1)
+    let textLifted = darkMode ? UIColor(red: 0.6, green: 1, blue: 0.6, alpha: 1)
+        : UIColor(red: 0.13, green: 0.45, blue: 0.17, alpha: 1)
+    let halo = darkMode ? UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.85)
+        : UIColor(white: 1, alpha: 0.85)
+    let label: NSExpression = {
+        if source == .losAngeles || source == .manual {
+            return NSExpression(forConditional: NSPredicate(format: "%K IN %@", source.statusKey, source.orderValues),
+                trueExpression: NSExpression(forConstantValue: "Evacuation Order"),
+                falseExpression: NSExpression(forConditional: NSPredicate(format: "%K IN %@", source.statusKey, source.warningValues),
+                    trueExpression: NSExpression(forConstantValue: "Evacuation Warning"),
+                    falseExpression: statusExpression))
+        }
+        return statusExpression
+    }()
+
+    FillStyleLayer(identifier: source.boundsLayerID, source: nativeSource)
+        .fillColor(expression: evacuationColor(source, order: orderColor, warning: warningColor,
+                                             lifted: greenColor, neutral: .gray))
+        .fillOpacity(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                     stops: NSExpression(forConstantValue: source == .losAngeles
+                        ? [9: 0.2, 12: 0.1, 15: 0.1]
+                        : [9: 0.3, 12: 0.2, 15: 0.2, 16: 0.15]))
+        .minimumZoomLevel(5)
+
+    SymbolStyleLayer(identifier: source.labelLayerID, source: nativeSource)
+        .text(expression: label)
+        .textFontNames(["Arimo-Bold"])
+        .textFontSize(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                      stops: NSExpression(forConstantValue: [6: 4, 7: 5.5, 8: 8.5, 9: 13]))
+        .textColor(expression: evacuationColor(source, order: textOrder, warning: textWarning,
+                                               lifted: textLifted, neutral: darkMode ? .lightGray : .darkGray))
+        .textHaloColor(halo)
+        .textHaloWidth(0.8)
+        .predicate(NSPredicate(format: "%K != nil AND %K != ''", source.statusKey, source.statusKey))
+        .minimumZoomLevel(6)
 }
