@@ -10,9 +10,20 @@ struct DirectionsMapState: Equatable {
     var itineraries: [DirectionsItinerary] = []
     var selected = 0
     var details = false
+    var usingMap = false
     var showTransfers = false
     var picking: Bool?
     var fitRevision = UUID()
+
+    var journeyMapVisible: Bool { visible && details && usingMap }
+    var selectedVehicleLegs: [DirectionsLeg] {
+        guard journeyMapVisible, itineraries.indices.contains(selected) else { return [] }
+        var seen = Set<JourneyVehicleIdentity>()
+        return itineraries[selected].legs.filter {
+            guard let id = $0.journeyVehicleIdentity else { return false }
+            return seen.insert(id).inserted
+        }
+    }
 }
 
 /// Called off the main thread by the session store's background queue only; keeps route
@@ -38,7 +49,13 @@ final class TripPlannerModel: ObservableObject {
     @Published private(set) var destinationText = ""
     @Published var editing: Bool?
     @Published var mapPicking: Bool? { didSet { publishMap() } }
-    @Published var options = DirectionsOptions() { didSet { invalidate() } }
+    @Published var options = DirectionsOptions() {
+        didSet {
+            guard options != oldValue else { return }
+            if !screenshotAutomation { DirectionsOptionsStore.write(options) }
+            invalidate()
+        }
+    }
     @Published var arriveBy = false { didSet { invalidate() } }
     @Published var now = true { didSet { invalidate() } }
     @Published var time = Date() { didSet { invalidate() } }
@@ -46,7 +63,7 @@ final class TripPlannerModel: ObservableObject {
     @Published var selected = 0 { didSet { publishMap(fit: true); saveSession() } }
     @Published var details = false { didSet { publishMap(fit: true); saveSession() } }
     @Published var showTransfers = false { didSet { publishMap(); saveSession() } }
-    @Published var mapMode = false
+    @Published var mapMode = false { didSet { publishMap(fit: true) } }
     @Published private(set) var loading = false
     @Published private(set) var searched = false
     @Published private(set) var error: String?
@@ -176,14 +193,19 @@ final class TripPlannerModel: ObservableObject {
            let saved = try? JSONDecoder().decode([String: SavedDirectionsJourney].self, from: data) {
             savedJourneys = saved
         }
+        let preferredOptions = screenshotAutomation ? nil : DirectionsOptionsStore.read()
+        options = preferredOptions ?? DirectionsOptions()
         if let data = store.read(),
            let session = try? JSONDecoder().decode(Session.self, from: data),
+           session.options.valid,
+           preferredOptions == nil || preferredOptions == session.options,
            session.origin.isValid, session.destination.isValid,
            !session.itineraries.isEmpty, session.itineraries.count < 100,
            session.itineraries.allSatisfy({ directionsDate($0.startTime) != nil && directionsDate($0.endTime) != nil }) {
             origin = session.origin; destination = session.destination
             originText = session.origin.name; destinationText = session.destination.name
             options = session.options; arriveBy = session.arriveBy; now = session.now; time = session.time
+            if preferredOptions == nil && !screenshotAutomation { DirectionsOptionsStore.write(options) }
             itineraries = session.itineraries; selected = min(max(0, session.selected), session.itineraries.count - 1)
             details = session.details; showTransfers = session.showTransfers
             baseQuery = session.requestQuery
@@ -343,7 +365,7 @@ final class TripPlannerModel: ObservableObject {
         if fit, screenshotAutomation { ScreenshotReadiness.shared.invalidateMapReady() }
 #endif
         mapState = DirectionsMapState(visible: visible, origin: origin, destination: destination,
-            itineraries: itineraries, selected: selected, details: details, showTransfers: showTransfers, picking: mapPicking,
+            itineraries: itineraries, selected: selected, details: details, usingMap: usingMap, showTransfers: showTransfers, picking: mapPicking,
             fitRevision: fit ? UUID() : mapState.fitRevision)
     }
     /// One completed search, including the exact itinerary being viewed and the cursors needed to keep paging.

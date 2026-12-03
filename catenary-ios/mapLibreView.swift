@@ -404,11 +404,16 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
     private weak var trajectorySource: MLNShapeSource?
     private var persistentLayerDefinitions: [StyleLayerDefinition] = []
     private var currentTransitContext: SelectedTransitMapContext?
+    private var journeyMapVisible = false
+    private var selectedJourneyIDs = Set<JourneyVehicleIdentity>()
+    private var polledJourneyVehicles: [JourneyVehicleIdentity: RealtimeVehicle] = [:]
+    private var cancelledJourneyIDs = Set<JourneyVehicleIdentity>()
 
     private static let realtimeSourceIdentifier = "realtime-vehicles"
     private static let trajectorySourceIdentifier = "trajectory-vehicles"
 
     private let selectableLayerIDs: Set<String> = [
+        "selected-context-vehicle-dot",
         LayersPerCategory.IntercityRail.Livedots,
         LayersPerCategory.Metro.Livedots,
         LayersPerCategory.Tram.Livedots,
@@ -570,7 +575,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             other: layerSettings.other.shapes || layerSettings.other.labelshapes,
             coach: layerSettings.coach.shapes || layerSettings.coach.labelshapes
         )
-        let lookup: RouteClickLookup? = candidate.hasEligibleLayers ? candidate : nil
+        let lookup: RouteClickLookup? = !journeyMapVisible && candidate.hasEligibleLayers ? candidate : nil
         guard !options.isEmpty || lookup != nil else { return }
 
         let destination: CatenaryStackItem
@@ -687,6 +692,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             )
         }
         publishRealtimeSource()
+        publishContextVehicles()
     }
 
     func updateTrajectoryVehicles(_ vehicles: [RealtimeTrajectoryVehicle]) {
@@ -755,6 +761,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         reconcilePersistentLayers(in: style)
         publishPersistentSources()
         publishTransitContext()
+        publishContextVehicles()
     }
 
     /// Refresh paint/layout properties in place. This creates configured
@@ -791,6 +798,8 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
     private func reconcilePersistentLayersIfPossible() {
         guard let style = persistentStyle else { return }
         reconcilePersistentLayers(in: style)
+        publishTransitContext()
+        publishContextVehicles()
     }
 
     private func reconcilePersistentLayers(in style: MLNStyle) {
@@ -799,7 +808,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
                 .makeStyleLayer(style: style)
                 .makeMLNStyleLayer()
 
-            configuredLayer.isVisible = definition.isVisible
+            configuredLayer.isVisible = definition.isVisible && !(journeyMapVisible && shapeLayerIDs.contains(definition.identifier))
             if let minimumZoomLevel = definition.minimumZoomLevel {
                 configuredLayer.minimumZoomLevel = minimumZoomLevel
             }
@@ -929,8 +938,9 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             ) as? MLNShapeSource)
         guard let source else { return }
         realtimeSource = source
-        let features: [MLNShape & MLNFeature] = realtimeVehicles.compactMap {
-            realtimeFeatureCache[$0.id]
+        let features: [MLNShape & MLNFeature] = journeyMapVisible ? [] : realtimeVehicles.compactMap {
+            if currentTransitContext?.vehicleIdentity?.matches($0) == true { return nil }
+            return realtimeFeatureCache[$0.id]
         }
         source.shape = MLNShapeCollectionFeature(shapes: features)
     }
@@ -953,7 +963,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             ) as? MLNShapeSource)
         guard let source else { return }
         trajectorySource = source
-        let features: [MLNShape & MLNFeature] = trajectoryVehicles.compactMap {
+        let features: [MLNShape & MLNFeature] = journeyMapVisible ? [] : trajectoryVehicles.compactMap {
             trajectoryFeatureCache[$0.id]
         }
         source.shape = MLNShapeCollectionFeature(shapes: features)
@@ -979,24 +989,116 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             && lhs.startTime == rhs.startTime
     }
     func updateTransitContext(_ context: SelectedTransitMapContext?) {
+        let oldIdentity = currentTransitContext?.vehicleIdentity
         currentTransitContext = context
         publishTransitContext()
+        if oldIdentity != context?.vehicleIdentity { publishRealtimeSource() }
+        publishContextVehicles()
+    }
+
+    func updatePlannerContext(_ state: DirectionsMapState) {
+        let ids = Set(state.selectedVehicleLegs.compactMap(\.journeyVehicleIdentity))
+        let visibilityChanged = journeyMapVisible != state.journeyMapVisible
+        guard ids != selectedJourneyIDs || visibilityChanged else { return }
+        selectedJourneyIDs = ids
+        journeyMapVisible = state.journeyMapVisible
+        polledJourneyVehicles = polledJourneyVehicles.filter { ids.contains($0.key) }
+        cancelledJourneyIDs.formIntersection(ids)
+        if visibilityChanged { reconcilePersistentLayersIfPossible() }
+        publishRealtimeSource()
+        publishTrajectorySource()
+        publishContextVehicles()
+    }
+
+    private func publishContextVehicles() {
+        guard let source = mapView?.style?.source(withIdentifier: "selected-context-vehicles") as? MLNShapeSource
+        else { return }
+        var selected: [RealtimeVehicle] = []
+        if journeyMapVisible {
+            for identity in selectedJourneyIDs where !cancelledJourneyIDs.contains(identity) {
+                if let polled = polledJourneyVehicles[identity] { selected.append(polled) }
+                else if let cached = realtimeVehicles.first(where: { identity.matches($0) }) { selected.append(cached) }
+            }
+        } else if let identity = currentTransitContext?.vehicleIdentity {
+            if let vehicle = currentTransitContext?.vehicle { selected.append(vehicle) }
+            else if let cached = realtimeVehicles.first(where: { identity.matches($0) }) { selected.append(cached) }
+        }
+        let features: [MLNShape & MLNFeature] = selected.map {
+            VehicleFeatureBuilder.realtime($0, settings: layerSettings)
+        }
+        source.shape = MLNShapeCollectionFeature(shapes: features)
+    }
+
+    @MainActor
+    func trackJourneyVehicles(_ legs: [DirectionsLeg]) async {
+        // Independent sockets preserve the single-trip screen subscription. One
+        // subscription and one polling loop per distinct selected transit run.
+        await withTaskGroup(of: Void.self) { group in
+            for leg in legs {
+                guard let identity = leg.journeyVehicleIdentity else { continue }
+                group.addTask { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.trackJourneyVehicle(identity, leg: leg)
+                }
+            }
+            await group.waitForAll()
+        }
+    }
+
+    @MainActor
+    private func trackJourneyVehicle(_ identity: JourneyVehicleIdentity, leg: DirectionsLeg) async {
+        let socket = RamondaWebSocket()
+        defer { socket.disposeJourneyConnection() }
+        socket.subscribeTrip(chateau: identity.chateau, tripID: identity.tripID, routeID: identity.routeID,
+                             startDate: identity.startDate, startTime: identity.startTime)
+        while !Task.isCancelled {
+            var vehicle: RealtimeVehicle?
+            let trip = socket.initialTrip
+            let cancelled = trip?.isCancelled == true || trip?.deleted == true
+            if let trip, !cancelled, trip.tripID == identity.tripID,
+               let label = [trip.vehicle?.label, trip.vehicle?.id].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                var allowed = CharacterSet.urlPathAllowed
+                allowed.remove(charactersIn: "/?#")
+                if let chateau = identity.chateau.addingPercentEncoding(withAllowedCharacters: allowed),
+                   let encodedLabel = label.addingPercentEncoding(withAllowedCharacters: allowed),
+                   let url = URL(string: "https://birch.catenarymaps.org/get_vehicle_information_from_label/\(chateau)/\(encodedLabel)") {
+                    do {
+                        let (data, response) = try await URLSession.shared.data(from: url)
+                        if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                            let result = try JSONDecoder().decode(SingleTripVehicleRealtimeDataResponse.self, from: data)
+                            vehicle = result.data?.compactMap { identity.contextVehicle($0, trip: trip, leg: leg) }.first
+                        }
+                    } catch { /* Exact Spruce match remains available while Birch is unavailable. */ }
+                }
+            }
+            guard !Task.isCancelled, selectedJourneyIDs.contains(identity), journeyMapVisible else { return }
+            if cancelled { cancelledJourneyIDs.insert(identity) }
+            else { cancelledJourneyIDs.remove(identity) }
+            polledJourneyVehicles[identity] = vehicle
+            publishContextVehicles()
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        }
     }
 
     private func publishTransitContext() {
         guard let style = mapView?.style else { return }
         let context = currentTransitContext
-        let mainSource = style.source(withIdentifier: "selected-transit-line") as? MLNShapeSource
         let stopsSource = style.source(withIdentifier: "selected-transit-stops") as? MLNShapeSource
-        if let mainSource {
-            let points = context?.line ?? []
-            if points.count >= 2 {
-                var coords = points.map(\.coordinate)
-                mainSource.shape = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
-            } else {
-                mainSource.shape = MLNShapeCollectionFeature(shapes: [])
+        let sections = context?.journeySections ?? [JourneyShapeSection(
+            coordinates: (context?.line ?? []).map { DirectionsCoordinate(lat: $0.latitude, lon: $0.longitude) },
+            outsideJourney: false)]
+        func publish(_ id: String, _ sections: [JourneyShapeSection], outside: Bool) {
+            guard let source = style.source(withIdentifier: id) as? MLNShapeSource else { return }
+            let features: [MLNShape & MLNFeature] = sections.filter { $0.outsideJourney == outside && $0.coordinates.count >= 2 }.map {
+                var coordinates = $0.coordinates.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                return MLNPolylineFeature(coordinates: &coordinates, count: UInt(coordinates.count))
             }
+            source.shape = MLNShapeCollectionFeature(shapes: features)
         }
+        publish("selected-transit-line", sections, outside: false)
+        publish("selected-transit-outside", sections, outside: true)
+        publish("selected-transit-detour", context?.detourSections ?? [], outside: false)
+        publish("selected-transit-detour-outside", context?.detourSections ?? [], outside: true)
         if let stopsSource {
             let stops: [MLNShape & MLNFeature] = (context?.stops ?? []).map { stop in
                 let feature = MLNPointFeature()
@@ -1016,8 +1118,11 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         } else {
             color = .gray
         }
-        if let layer = style.layer(withIdentifier: "selected-transit-line-layer") as? MLNLineStyleLayer {
-            layer.lineColor = NSExpression(forConstantValue: color)
+        for id in ["selected-transit-line-layer", "selected-transit-outside-layer",
+                   "selected-transit-detour-layer", "selected-transit-detour-outside-layer"] {
+            if let layer = style.layer(withIdentifier: id) as? MLNLineStyleLayer {
+                layer.lineColor = NSExpression(forConstantValue: color)
+            }
         }
         if let layer = style.layer(withIdentifier: "selected-transit-stops-layer") as? MLNCircleStyleLayer {
             layer.circleStrokeColor = NSExpression(forConstantValue: color)
@@ -2570,8 +2675,18 @@ struct mapLibreView: View, Equatable {
     @MapViewContentBuilder
     var selectedTransitLayer: some StyleLayerCollection {
         let line = ShapeSource(identifier: "selected-transit-line") {}
+        let outside = ShapeSource(identifier: "selected-transit-outside") {}
+        let detour = ShapeSource(identifier: "selected-transit-detour") {}
+        let detourOutside = ShapeSource(identifier: "selected-transit-detour-outside") {}
         let stops = ShapeSource(identifier: "selected-transit-stops") {}
+        let contextVehicles = ShapeSource(identifier: "selected-context-vehicles") {}
 
+        LineStyleLayer(identifier: "selected-transit-detour-outside-layer", source: detourOutside)
+            .lineColor(.gray).lineWidth(4).lineDashPattern([1, 2]).lineOpacity(0.225).renderAbove(.all)
+        LineStyleLayer(identifier: "selected-transit-outside-layer", source: outside)
+            .lineColor(.gray).lineWidth(5).lineOpacity(0.2375).renderAbove(.all)
+        LineStyleLayer(identifier: "selected-transit-detour-layer", source: detour)
+            .lineColor(.gray).lineWidth(4).lineDashPattern([1, 2]).lineOpacity(0.9).renderAbove(.all)
         LineStyleLayer(identifier: "selected-transit-line-layer", source: line)
             .lineColor(.gray)
             .lineWidth(5)
@@ -2583,6 +2698,24 @@ struct mapLibreView: View, Equatable {
             .radius(5)
             .strokeColor(.gray)
             .strokeWidth(2.5)
+            .renderAbove(.all)
+
+        CircleStyleLayer(identifier: "selected-context-vehicle-dot", source: contextVehicles)
+            .color(expression: lineColorExpression)
+            .radius(9)
+            .strokeColor(colorScheme == .dark ? .black : .white)
+            .strokeWidth(2)
+            .renderAbove(.all)
+        SymbolStyleLayer(identifier: "selected-context-vehicle-label", source: contextVehicles)
+            .text(expression: NSExpression(format: "label_text"))
+            .textFontNames(["Arimo-Medium"])
+            .textFontSize(12)
+            .textColor(colorScheme == .dark ? .white : .black)
+            .textHaloColor(colorScheme == .dark ? .black : .white)
+            .textHaloWidth(1)
+            .textOffset(CGVector(dx: 0.9, dy: 0))
+            .textAnchor("left")
+            .textAllowsOverlap(true)
             .renderAbove(.all)
     }
 
@@ -2631,6 +2764,7 @@ struct mapLibreView: View, Equatable {
                 persistentMapLayerDefinitions
             )
             featureTapCoordinator.updateUserLocation(locationManager.lastKnownLocation)
+            featureTapCoordinator.updatePlannerContext(plannerMapState)
             featureTapCoordinator.updateTransitContext(selectedTransitContext)
 
             let sourceCoordinator = featureTapCoordinator
@@ -2669,6 +2803,7 @@ struct mapLibreView: View, Equatable {
                 style: style,
                 layerDefinitions: persistentMapLayerDefinitions
             )
+            featureTapCoordinator.updatePlannerContext(plannerMapState)
             featureTapCoordinator.updateTransitContext(selectedTransitContext)
             featureTapCoordinator.updateSelectedStop(selectedStopContext)
             plannerMapCoordinator.styleLoaded(state: plannerMapState)
@@ -2692,6 +2827,13 @@ struct mapLibreView: View, Equatable {
             )
             realtimeVM.updateLayerSettings(settings)
             trajectoryVM.updateLayerSettings(settings)
+        }
+        .task(id: plannerMapState.selectedVehicleLegs) {
+            featureTapCoordinator.updatePlannerContext(plannerMapState)
+            await featureTapCoordinator.trackJourneyVehicles(plannerMapState.selectedVehicleLegs)
+        }
+        .catenaryOnChange(of: plannerMapState) { _, state in
+            featureTapCoordinator.updatePlannerContext(state)
         }
         .catenaryOnChange(of: selectedTransitContext) { _, context in
             featureTapCoordinator.updateTransitContext(context)

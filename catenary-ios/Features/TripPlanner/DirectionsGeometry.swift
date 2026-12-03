@@ -129,3 +129,84 @@ func parseDirectionsCoordinate(_ raw: String) -> DirectionsLocation? {
     let location = DirectionsLocation(name: String(format: "%.6f, %.6f", locale: Locale(identifier: "en_US_POSIX"), lat, lon), lat: lat, lon: lon)
     return location.isValid ? location : nil
 }
+
+
+// Split the complete trip shape in stop order. Sequential projection disambiguates
+// loops/repeated stop IDs, and the 500 m confidence limit avoids false detour matches.
+struct JourneyShapeSection: Equatable {
+    let coordinates: [DirectionsCoordinate]
+    let outsideJourney: Bool
+}
+func journeyShapeSections(_ shape: [DirectionsCoordinate], stops: [DirectionsCoordinate],
+                          range: JourneyTripRange?) -> [JourneyShapeSection] {
+    guard shape.count >= 2 else { return [] }
+    let full = [JourneyShapeSection(coordinates: shape, outsideJourney: false)]
+    guard let range, stops.indices.contains(range.from), stops.indices.contains(range.to),
+          range.from < range.to else { return full }
+    var cumulative = [0.0]
+    for (a, b) in zip(shape, shape.dropFirst()) {
+        cumulative.append(cumulative.last! + directionsDistance(a, b))
+    }
+    guard let total = cumulative.last, total.isFinite, total > 0 else { return full }
+    func valid(_ p: DirectionsCoordinate) -> Bool {
+        p.lat.isFinite && p.lon.isFinite && (-90...90).contains(p.lat) && (-180...180).contains(p.lon)
+    }
+    func project(_ stop: DirectionsCoordinate, after minimum: Double) -> Double? {
+        guard valid(stop) else { return nil }
+        let scale = 111195 * max(0.00001, cos(stop.lat * .pi / 180))
+        var bestDistance = Double.infinity
+        var bestAlong: Double?
+        for i in 0..<(shape.count - 1) {
+            let length = cumulative[i + 1] - cumulative[i]
+            guard length > 0, cumulative[i + 1] >= minimum else { continue }
+            let ax = longitudeDelta(shape[i].lon, stop.lon) * scale
+            let ay = (shape[i].lat - stop.lat) * 111195
+            let dx = longitudeDelta(shape[i + 1].lon, shape[i].lon) * scale
+            let dy = (shape[i + 1].lat - shape[i].lat) * 111195
+            let norm = dx * dx + dy * dy
+            guard norm > 0 else { continue }
+            let lower = max(0, (minimum - cumulative[i]) / length)
+            let t = min(1, max(lower, -(ax * dx + ay * dy) / norm))
+            let distance = hypot(ax + dx * t, ay + dy * t)
+            if distance < bestDistance {
+                bestDistance = distance
+                bestAlong = cumulative[i] + t * length
+            }
+        }
+        return bestDistance <= 500 ? bestAlong : nil
+    }
+    var minimum = 0.0
+    var from: Double?, to: Double?
+    for index in 0...range.to {
+        guard let along = project(stops[index], after: minimum) else {
+            if index == range.from || index == range.to { return full }
+            continue
+        }
+        minimum = along
+        if index == range.from { from = along }
+        if index == range.to { to = along }
+    }
+    guard let from, let to, to > from else { return full }
+    func point(at distance: Double) -> DirectionsCoordinate {
+        if distance <= 0 { return shape[0] }
+        if distance >= total { return shape[shape.count - 1] }
+        let end = max(1, cumulative.firstIndex(where: { $0 >= distance }) ?? shape.count - 1)
+        let a = shape[end - 1], b = shape[end]
+        let length = cumulative[end] - cumulative[end - 1]
+        let t = length > 0 ? (distance - cumulative[end - 1]) / length : 0
+        return DirectionsCoordinate(lat: a.lat + (b.lat - a.lat) * t,
+            lon: (a.lon + longitudeDelta(b.lon, a.lon) * t + 540).truncatingRemainder(dividingBy: 360) - 180)
+    }
+    func section(_ start: Double, _ end: Double, outside: Bool) -> JourneyShapeSection? {
+        guard end - start >= 0.001 else { return nil }
+        var coordinates = [point(at: start)]
+        for i in shape.indices where cumulative[i] > start && cumulative[i] < end {
+            coordinates.append(shape[i])
+        }
+        coordinates.append(point(at: end))
+        return JourneyShapeSection(coordinates: coordinates, outsideJourney: outside)
+    }
+    return [section(0, from, outside: true), section(to, total, outside: true),
+            section(from, to, outside: false)].compactMap { $0 }
+}
+
