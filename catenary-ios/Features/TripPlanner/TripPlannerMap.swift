@@ -28,7 +28,7 @@ final class TripPlannerMapCoordinator: ObservableObject {
         for id in sources { if let source = style.source(withIdentifier: id) { style.removeSource(source) } }
         layers = []; sources = []
         guard state.visible else { return }
-        let journeys = Array(state.itineraries.enumerated())
+        let journeys = Array(state.itineraries.enumerated()).filter { !state.details || $0.offset == state.selected }
         var bounds: [CLLocationCoordinate2D] = []
         // Draw selected journey last so its full colour remains visible.
         let ordered = journeys.sorted { ($0.offset == state.selected ? 1 : 0) < ($1.offset == state.selected ? 1 : 0) }
@@ -45,7 +45,10 @@ final class TripPlannerMapCoordinator: ObservableObject {
                 line.lineWidth = NSExpression(forConstantValue: index == state.selected ? 6 : 4)
                 line.lineOpacity = NSExpression(forConstantValue: index == state.selected ? 1 : 0.35)
                 if leg.street { line.lineDashPattern = NSExpression(forConstantValue: [1, 1.5]) }
-                style.addLayer(line); layers.insert(id)
+                if let context = style.layer(withIdentifier: "selected-context-vehicle-dot") {
+                    style.insertLayer(line, below: context)
+                } else { style.addLayer(line) }
+                layers.insert(id)
             }
         }
         if state.showTransfers, state.itineraries.indices.contains(state.selected) {

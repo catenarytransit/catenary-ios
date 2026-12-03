@@ -57,7 +57,7 @@ final class RamondaWebSocket: NSObject, ObservableObject {
     private var activeSubscription: RamondaSubscribeTrip?
     private var isStopping = false
 
-    private override init() {
+    override init() {
         super.init()
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 60
@@ -130,6 +130,12 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
         status = "disconnected"
+    }
+
+    /// Dedicated journey subscriptions must not cancel the trip screen's shared socket.
+    func disposeJourneyConnection() {
+        disconnect()
+        session.invalidateAndCancel()
     }
 
     private func ensureConnection() {
