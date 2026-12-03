@@ -322,7 +322,7 @@ private func evacuationLayers(source: EvacuationSource, identifier: String, dark
         if source == .losAngeles || source == .manual {
             return NSExpression(forConditional: NSPredicate(format: "%K IN %@", source.statusKey, source.orderValues),
                 trueExpression: NSExpression(forConstantValue: "Evacuation Order"),
-                falseExpression: NSExpression(forConditional: NSPredicate(format: "%K IN %@", source.statusKey, source.warningValues),
+                falseExpression: NSExpression(forConditional: NSPredicate(format: "%K == %@", source.statusKey, source == .manual ? "set" : "Warning"),
                     trueExpression: NSExpression(forConstantValue: "Evacuation Warning"),
                     falseExpression: statusExpression))
         }

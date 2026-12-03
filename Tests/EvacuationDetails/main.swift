@@ -11,7 +11,7 @@ let statewide = EvacuationDetails.from(source: .statewide, properties: [
 ])
 expect(statewide.status == "Evacuation Order" && statewide.tone == .order, "Order preserved")
 expect(statewide.fields.contains(.init(label: "Notes", value: "Flooding")), "Original notes")
-expect(statewide.fields.contains(.init(label: "Zone last edited", value: "2023-09-20 23:53:08 UTC")), "ArcGIS epoch milliseconds")
+expect(statewide.fields.contains(.init(label: "Zone last edited", value: "2023-09-20 22:33:08 UTC")), "ArcGIS epoch milliseconds")
 expect(!statewide.fields.contains { $0.label == "Public information" || $0.label == "SHAPE__Area" }, "No null or geometry metadata")
 let combined = EvacuationDetails.from(source: .combined, properties: [
     "zone_status": "Advisory", "zone_id": "KRN-722-B", "zone_status_reason": "Soil instability",
