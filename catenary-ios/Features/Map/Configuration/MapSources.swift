@@ -7,8 +7,8 @@ import Foundation
 import MapLibre
 
 struct ShapeSources {
-    static var intercityrailshapes = URL(string: "https://birch1.catenarymaps.org/shapes_intercity_rail")!
-    static var localcityrailshapes = URL(string: "https://birch2.catenarymaps.org/shapes_local_rail")!
+    static var intercityrailshapes = URL(string: "https://birch.catenarymaps.org/shapes_intercity_rail_v2")!
+    static var localcityrailshapes = URL(string: "https://birch.catenarymaps.org/shapes_local_rail_v2")!
     static var othershapes = URL(string: "https://birch3.catenarymaps.org/shapes_ferry")!
     static var busshapes = URL(string: "https://birch4.catenarymaps.org/shapes_bus")!
     static var coachshapes = URL(string: "https://birch4.catenarymaps.org/shapes_coach")!
