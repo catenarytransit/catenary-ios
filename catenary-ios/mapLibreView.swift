@@ -1149,7 +1149,6 @@ struct mapLibreView: View, Equatable {
                 ? "https://maps.catenarymaps.org/light-style.json"
                 : "https://maps.catenarymaps.org/dark-style.json")!
         }
-    @State var railInFrame = false
     
     @State private var userFeature: [String: Any]? = nil
 
@@ -1327,18 +1326,18 @@ struct mapLibreView: View, Equatable {
     var shapeLayer: some StyleLayerCollection {
         //bus
         let widthStops = NSExpression(forConstantValue: [
-            9:  railInFrame ? 0.3 : 0.4,
-            10: railInFrame ? 0.4 : 0.6,
+            9:  0.4,
+            10: 0.6,
             12: 0.8,
             14: 1.4,
             16: 2.0
         ])
         let opacityStops = NSExpression(forConstantValue: [
-            8:  railInFrame ? 0.03 : 0.15,
-            9:  railInFrame ? 0.03 : 0.15,
-            11: railInFrame ? 0.15 : 0.30,
-            14: railInFrame ? 0.20 : 0.30,
-            16: railInFrame ? 0.30 : 0.30
+            8:  0.15,
+            9:  0.15,
+            11: 0.30,
+            14: 0.30,
+            16: 0.30
         ])
         
         // Coach shapes are declared before bus so they draw underneath it. They are more
@@ -1348,8 +1347,8 @@ struct mapLibreView: View, Equatable {
         ])
         let coachOpacityStops = NSExpression(forConstantValue: [
             5: 0.3, 8: 0.5, 11: 0.5,
-            14: railInFrame ? 0.20 : 0.30,
-            16: railInFrame ? 0.30 : 0.30
+            14: 0.30,
+            16: 0.30
         ])
         LineStyleLayer(
                      identifier: LayersPerCategory.Coach.Shapes,
@@ -1380,7 +1379,7 @@ struct mapLibreView: View, Equatable {
                          curveType: .linear,
                          parameters: nil,
                          stops: opacityStops)
-            .minimumZoomLevel(railInFrame ? 10 : 8)
+            .minimumZoomLevel(8)
             .visible(viewobject.allLayerSettings.bus.shapes)
         
             // BUS SYMBOL LAYER
@@ -1404,7 +1403,7 @@ struct mapLibreView: View, Equatable {
                          curveType: .linear,
                          parameters: nil,
                          stops: NSExpression(forConstantValue: [11: 7, 13: 9]))
-            .minimumZoomLevel(railInFrame ? 13 : 11)
+            .minimumZoomLevel(11)
             .visible(viewobject.allLayerSettings.bus.labelshapes)
         
         //COACH
@@ -2220,8 +2219,8 @@ struct mapLibreView: View, Equatable {
                     stops: NSExpression(forConstantValue: [7: 1.2, 8: 1.6, 9: 1.7, 10: 2.0, 16: 6.0]))
             .strokeColor(dotStroke)
             .strokeWidth(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
-                         stops: NSExpression(forConstantValue: [9: railInFrame ? 0.4 : 0.8, 14: 1.0]))
-            .circleOpacity(railInFrame ? 0.5 : 0.8)
+                         stops: NSExpression(forConstantValue: [9: 0.8, 14: 1.0]))
+            .circleOpacity(0.8)
             .circleStrokeOpacity(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
                                  stops: NSExpression(forConstantValue: [7.9: 0.0, 8: 0.3, 9: 0.5, 13: 0.9]))
             .predicate(NSPredicate(format: "route_type == 3 OR route_type == 11"))
@@ -2483,8 +2482,8 @@ struct mapLibreView: View, Equatable {
                     stops: NSExpression(forConstantValue: [7: 1.2, 8: 1.6, 9: 1.7, 10: 2.0, 16: 6.0]))
             .strokeColor(dotStroke)
             .strokeWidth(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
-                         stops: NSExpression(forConstantValue: [9: railInFrame ? 0.4 : 0.8, 14: 1.0]))
-            .circleOpacity(railInFrame ? 0.5 : 0.8)
+                         stops: NSExpression(forConstantValue: [9: 0.8, 14: 1.0]))
+            .circleOpacity(0.8)
             .circleStrokeOpacity(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
                                  stops: NSExpression(forConstantValue: [7.9: 0.0, 8: 0.3, 9: 0.5, 13: 0.9]))
             .predicate(NSPredicate(format: "route_type == 3 OR route_type == 11"))
