@@ -179,6 +179,11 @@ struct DirectionsPlan: Codable, Sendable {
         }
     }
 }
+enum DirectionsPublicTransportMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case train = "TRAIN", bus = "BUS", metro = "METRO", tram = "TRAM", boat = "BOAT"
+    case funicular = "FUNICULAR", aerialTramway = "AERIAL_TRAMWAY", coach = "COACH"
+}
+
 struct DirectionsOptions: Codable, Equatable, Sendable {
     var cycling = false
     var walkingPace = 840.0 // seconds per kilometre
@@ -186,6 +191,87 @@ struct DirectionsOptions: Codable, Equatable, Sendable {
     var accessSeconds = 900.0
     var egressSeconds = 900.0
     var directSeconds = 1800.0
+    var filterTransportModes = false
+    var transportModes = Set(DirectionsPublicTransportMode.allCases)
+
+    init(cycling: Bool = false, walkingPace: Double = 840, cyclingKmh: Double = 16,
+         accessSeconds: Double = 900, egressSeconds: Double = 900, directSeconds: Double = 1800,
+         filterTransportModes: Bool = false,
+         transportModes: Set<DirectionsPublicTransportMode> = Set(DirectionsPublicTransportMode.allCases)) {
+        self.cycling = cycling; self.walkingPace = walkingPace; self.cyclingKmh = cyclingKmh
+        self.accessSeconds = accessSeconds; self.egressSeconds = egressSeconds; self.directSeconds = directSeconds
+        self.filterTransportModes = filterTransportModes; self.transportModes = transportModes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case cycling, walkingPace, cyclingKmh, accessSeconds, egressSeconds, directSeconds
+        case filterTransportModes, transportModes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(cycling: try c.decodeIfPresent(Bool.self, forKey: .cycling) ?? false,
+                  walkingPace: try c.decodeIfPresent(Double.self, forKey: .walkingPace) ?? 840,
+                  cyclingKmh: try c.decodeIfPresent(Double.self, forKey: .cyclingKmh) ?? 16,
+                  accessSeconds: try c.decodeIfPresent(Double.self, forKey: .accessSeconds) ?? 900,
+                  egressSeconds: try c.decodeIfPresent(Double.self, forKey: .egressSeconds) ?? 900,
+                  directSeconds: try c.decodeIfPresent(Double.self, forKey: .directSeconds) ?? 1800,
+                  filterTransportModes: try c.decodeIfPresent(Bool.self, forKey: .filterTransportModes) ?? false,
+                  transportModes: try c.decodeIfPresent(Set<DirectionsPublicTransportMode>.self, forKey: .transportModes)
+                    ?? Set(DirectionsPublicTransportMode.allCases))
+    }
+
+    var valid: Bool {
+        walkingPace.isFinite && walkingPace > 0 && cyclingKmh.isFinite && cyclingKmh > 0 &&
+            [accessSeconds, egressSeconds, directSeconds].allSatisfy { $0.isFinite && $0 >= 0 }
+    }
+}
+
+// Long-lived preferences, independent of completed journeys and the session cache.
+enum DirectionsOptionsStore {
+    private static let key = "tripPlanner.options.v1"
+    static func read(defaults: UserDefaults = .standard) -> DirectionsOptions? {
+        guard defaults.object(forKey: key) != nil else { return nil }
+        guard let data = defaults.data(forKey: key),
+              let value = try? JSONDecoder().decode(DirectionsOptions.self, from: data), value.valid
+        else { return DirectionsOptions() }
+        return value
+    }
+    static func write(_ options: DirectionsOptions, defaults: UserDefaults = .standard) {
+        guard options.valid, let data = try? JSONEncoder().encode(options) else { return }
+        defaults.set(data, forKey: key)
+    }
+}
+
+struct JourneyVehicleIdentity: Hashable, Sendable {
+    let chateau: String
+    let tripID: String
+    let routeID: String?
+    let startDate: String?
+    let startTime: String?
+
+    // Spruce must explicitly identify the trip and every requested run field.
+    // A label obtained from a trip-specific Ramonda subscription may omit fields,
+    // but must never contradict any reported identity.
+    func matches(tripID: String?, routeID: String?, startDate: String?, startTime: String?,
+                 allowMissing: Bool = false) -> Bool {
+        func compatible(_ expected: String?, _ reported: String?) -> Bool {
+            guard let expected else { return true }
+            if allowMissing && reported == nil { return true }
+            return expected == reported
+        }
+        return compatible(self.tripID, tripID) && compatible(self.routeID, routeID)
+            && compatible(self.startDate, startDate) && compatible(self.startTime, startTime)
+    }
+}
+
+extension DirectionsLeg {
+    var journeyVehicleIdentity: JourneyVehicleIdentity? {
+        guard !street, cancelled != true, let chateau, !chateau.isEmpty,
+              let tripId, !tripId.isEmpty else { return nil }
+        return JourneyVehicleIdentity(chateau: chateau, tripID: tripId, routeID: routeId,
+                                      startDate: tripStartDate, startTime: tripStartTime)
+    }
 }
 struct DirectionsRequest: Codable {
     struct Point: Codable { let lat: Double; let lon: Double }
@@ -200,6 +286,11 @@ struct DirectionsRequest: Codable {
     let maxPreTransitTime: Int
     let maxPostTransitTime: Int
     let maxDirectTime: Int
+    struct TransportFilter: Codable {
+        let exclude: Bool
+        let ptModes: [DirectionsPublicTransportMode]
+    }
+    var modeAndModeOfOperationFilter: [TransportFilter]?
     let detailed_legs = true
     let timetable_view = true
     let timeout_seconds = 8
@@ -216,7 +307,7 @@ struct DirectionsRequest: Codable {
             throw DirectionsError.invalidRequest
         }
         // Match Edelweiss's 1...3600-second contract for every travel-time budget.
-        func budget(_ seconds: Double) -> Int { Int(seconds).clamped(to: 1...3600) }
+        func budget(_ seconds: Double) -> Int { Int(min(3600, max(1, seconds))) }
         self.from = Point(lat: from.lat, lon: from.lon)
         self.to = Point(lat: to.lat, lon: to.lon)
         let epoch = Int64(date.timeIntervalSince1970)
@@ -229,6 +320,14 @@ struct DirectionsRequest: Codable {
         maxPreTransitTime = budget(options.accessSeconds)
         maxPostTransitTime = budget(options.egressSeconds)
         maxDirectTime = budget(options.directSeconds)
+        if options.filterTransportModes {
+            let selected = DirectionsPublicTransportMode.allCases.filter { options.transportModes.contains($0) }
+            // Edelweiss rejects an empty ptModes array. Include then exclude TRAIN
+            // to represent an empty public-transport mask, preserving direct walk/bike.
+            modeAndModeOfOperationFilter = selected.isEmpty
+                ? [TransportFilter(exclude: false, ptModes: [.train]), TransportFilter(exclude: true, ptModes: [.train])]
+                : [TransportFilter(exclude: false, ptModes: selected)]
+        }
     }
 }
 private extension Int {

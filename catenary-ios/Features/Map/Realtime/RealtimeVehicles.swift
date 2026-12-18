@@ -678,3 +678,36 @@ final class RealtimeVehicles: ObservableObject {
         )
     }
 }
+
+
+// Both planner and single-trip maps use the ordinary realtime feature builder,
+// so route badges and user label settings remain consistent.
+extension JourneyVehicleIdentity {
+    func matches(_ vehicle: RealtimeVehicle) -> Bool {
+        vehicle.chateauID == chateau && CLLocationCoordinate2DIsValid(vehicle.coordinate)
+            && matches(tripID: vehicle.tripID, routeID: vehicle.routeId,
+                       startDate: vehicle.startDate, startTime: vehicle.startTime)
+    }
+    func contextVehicle(_ data: SingleTripVehicleRealtimeData, trip: SingleTripDataResponse,
+                        leg: DirectionsLeg?) -> RealtimeVehicle? {
+        guard trip.tripID == tripID, trip.isCancelled != true, trip.deleted != true,
+              matches(tripID: data.trip?.tripID, routeID: data.trip?.routeID,
+                      startDate: data.trip?.startDate, startTime: data.trip?.startTime, allowMissing: true),
+              let lat = data.position?.latitude, let lon = data.position?.longitude,
+              lat.isFinite, lon.isFinite else { return nil }
+        let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+        let label = data.vehicle?.label ?? trip.vehicle?.label
+        let vehicleID = data.vehicle?.id ?? trip.vehicle?.id ?? label
+        return RealtimeVehicle(id: [chateau, tripID, startDate ?? "", startTime ?? ""].joined(separator: "|"),
+            chateauID: chateau, coordinate: coordinate, routeType: Int16(clamping: trip.routeType ?? leg?.routeType ?? 3),
+            bearing: data.position?.bearing.map(Double.init), vehicleID: vehicleID, vehicleLabel: label,
+            tripID: tripID, routeId: routeID ?? trip.routeID, headsign: trip.tripHeadsign ?? leg?.headsign,
+            tripShortName: trip.tripShortName ?? leg?.tripShortName, startTime: startTime, startDate: startDate,
+            delay: data.trip?.delay.map { Int32(clamping: $0) }, speedMetresPerSecond: data.position?.speed.map(Double.init),
+            occupancyStatus: nil, color: trip.color ?? leg?.routeColor ?? "808080",
+            textColor: trip.textColor ?? leg?.routeTextColor ?? "FFFFFF",
+            routeShortName: trip.routeShortName ?? leg?.routeShortName, routeLongName: trip.routeLongName ?? leg?.routeLongName)
+    }
+}
+

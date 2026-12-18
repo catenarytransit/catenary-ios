@@ -15,7 +15,10 @@ struct SingleTripScreen: View {
     private var journeyRange: JourneyTripRange? {
         JourneyTripRange.resolve(stops: model.stopTimes.map(\.raw), segment: selection.journeySegment)
     }
-    private var mapContextID: String { selection.chateauID + "|trip|" + (selection.tripID ?? "") }
+    private var mapContextID: String {
+        [selection.chateauID, "trip", selection.tripID ?? "", selection.startDate ?? "",
+         selection.startTime ?? "", selection.journeySegment?.identity ?? ""].joined(separator: "|")
+    }
 
     init(selection: SingleTripSelection) {
         self.selection = selection
@@ -49,6 +52,12 @@ struct SingleTripScreen: View {
             .catenaryOnChange(of: model.tripData) { _, _ in
                 updateMapContext()
             }
+            .catenaryOnChange(of: model.stopTimes) { _, _ in
+                updateMapContext()
+            }
+            .catenaryOnChange(of: model.vehicleData) { _, _ in
+                updateMapContext()
+            }
             .catenaryOnChange(of: model.currentAtStopIndex) { _, _ in
                 scrollToCurrentStopIfNeeded(proxy)
             }
@@ -66,8 +75,25 @@ struct SingleTripScreen: View {
             guard coordinate.isValid else { return nil }
             return TransitMapStop(id: stop.raw.stopID, name: stop.displayName, coordinate: coordinate)
         }
+        func points(_ line: [TransitMapCoordinate]) -> [DirectionsCoordinate] {
+            line.map { DirectionsCoordinate(lat: $0.latitude, lon: $0.longitude) }
+        }
+        // Keep the stop indices intact, even when a coordinate is invalid.
+        let orderedStops = model.stopTimes.map { DirectionsCoordinate(lat: $0.raw.latitude, lon: $0.raw.longitude) }
+        let identity = selection.tripID.map {
+            JourneyVehicleIdentity(chateau: selection.chateauID, tripID: $0, routeID: selection.routeID,
+                                   startDate: selection.startDate, startTime: selection.startTime)
+        }
+        let activeIdentity = data.isCancelled == true || data.deleted == true ? nil : identity
+        let detour = points(TransitPolylineDecoder.decode(data.oldShapePolyline))
         viewObject.setSelectedTransitContext(SelectedTransitMapContext(
-            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops
+            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops,
+            journeySections: journeyShapeSections(points(line), stops: orderedStops, range: journeyRange),
+            detourSections: journeyShapeSections(detour, stops: orderedStops, range: journeyRange),
+            vehicleIdentity: activeIdentity,
+            vehicle: activeIdentity.flatMap { id in
+                model.vehicleData.flatMap { id.contextVehicle($0, trip: data, leg: nil) }
+            }
         ))
     }
 

@@ -305,3 +305,56 @@ expect(!SearchHistoryStore.matchingItems(for: "not-the-same-place").contains(whe
 expect(SearchHistoryStore.normalizedSearchText("  CAFÉ   PRIMROSE  ") == "cafe primrose",
     "History normalizes accents and repeated whitespace")
 print("Search history instant visited-place prefix matching passed")
+
+
+ // Android #95/#96/#98: omitted filter, explicit empty mask, coach and legacy options.
+let legacyOptions = try JSONDecoder().decode(DirectionsOptions.self, from: Data("{\"cycling\":true}".utf8))
+expect(legacyOptions.cycling && !legacyOptions.filterTransportModes && legacyOptions.transportModes.count == 8,
+       "Legacy options default to unrestricted transit")
+expect(departureJSON["modeAndModeOfOperationFilter"] == nil, "Unrestricted mode filter is omitted")
+var filteredOptions = DirectionsOptions(filterTransportModes: true, transportModes: [.train, .coach])
+func modeFilter(_ options: DirectionsOptions) throws -> [[String: Any]] {
+    let query = try DirectionsRequest(from: origin, to: destination, date: date, arriveBy: false, options: options)
+    return (try JSONSerialization.jsonObject(with: JSONEncoder().encode(query)) as! [String: Any])["modeAndModeOfOperationFilter"] as! [[String: Any]]
+}
+let filtered = try modeFilter(filteredOptions)
+expect(filtered.count == 1 && filtered[0]["ptModes"] as? [String] == ["TRAIN", "COACH"], "Coach included in filtered request")
+filteredOptions.transportModes = []
+let emptyFilter = try modeFilter(filteredOptions)
+expect(emptyFilter.count == 2 && emptyFilter[1]["exclude"] as? Bool == true, "Empty selection excludes sentinel train")
+let preferenceSuite = "planner-options-test-\(UUID())"
+let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!
+expect(DirectionsOptionsStore.read(defaults: preferenceDefaults) == nil, "Fresh options store")
+DirectionsOptionsStore.write(filteredOptions, defaults: preferenceDefaults)
+expect(DirectionsOptionsStore.read(defaults: preferenceDefaults) == filteredOptions, "Persist empty selection")
+DirectionsOptionsStore.write(DirectionsOptions(), defaults: preferenceDefaults)
+expect(DirectionsOptionsStore.read(defaults: preferenceDefaults) == DirectionsOptions(), "Reset persists")
+preferenceDefaults.removePersistentDomain(forName: preferenceSuite)
+
+let shapePoints = [0.0, 0.01, 0.02].map { DirectionsCoordinate(lat: 0, lon: $0) }
+let shapeStops = [0.0, 0.005, 0.015, 0.02].map { DirectionsCoordinate(lat: 0, lon: $0) }
+let sections = journeyShapeSections(shapePoints, stops: shapeStops, range: JourneyTripRange(from: 1, to: 2))
+expect(sections.map(\.outsideJourney) == [true, true, false], "Only boarded portion is emphasized")
+expect(abs(sections.last!.coordinates.first!.lon - 0.005) < 1e-9, "Interpolated boarding point")
+expect(abs(sections.last!.coordinates.last!.lon - 0.015) < 1e-9, "Interpolated alighting point")
+expect(sections[0].coordinates.last == sections[2].coordinates.first, "Shared boarding boundary")
+let loop = [DirectionsCoordinate(lat: 0, lon: 0), DirectionsCoordinate(lat: 0, lon: 0.01),
+            DirectionsCoordinate(lat: 0.01, lon: 0.01), DirectionsCoordinate(lat: 0, lon: 0),
+            DirectionsCoordinate(lat: 0, lon: -0.01)]
+let loopSections = journeyShapeSections(loop, stops: loop, range: JourneyTripRange(from: 3, to: 4))
+expect(loopSections.count == 2 && loopSections.last?.coordinates.count == 2, "Repeated stop follows stop order")
+expect(journeyShapeSections(shapePoints, stops: shapeStops, range: nil).first?.coordinates == shapePoints,
+       "Ordinary trip keeps its full shape")
+let runIdentity = JourneyVehicleIdentity(chateau: "agency", tripID: "trip", routeID: "route",
+                                         startDate: "20261202", startTime: "08:00:00")
+expect(runIdentity.matches(tripID: "trip", routeID: "route", startDate: "20261202", startTime: "08:00:00"),
+       "Exact selected run matches")
+expect(!runIdentity.matches(tripID: "other", routeID: "route", startDate: "20261202", startTime: "08:00:00"),
+       "Never match a different trip on the same route")
+expect(!runIdentity.matches(tripID: "trip", routeID: "route", startDate: "20261201", startTime: "08:00:00"),
+       "Reject another service date")
+expect(!runIdentity.matches(tripID: "trip", routeID: "route", startDate: nil, startTime: nil),
+       "Spruce must identify the exact requested run")
+expect(runIdentity.matches(tripID: nil, routeID: nil, startDate: nil, startTime: nil, allowMissing: true),
+       "Ramonda-associated vehicle may omit metadata")
+

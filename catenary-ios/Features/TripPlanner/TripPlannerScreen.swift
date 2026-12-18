@@ -563,11 +563,27 @@ struct TripPlannerScreen: View {
     private var optionsSheet: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Travel options").font(.headline)
+                Text("Advanced search").font(.headline)
                 Spacer()
                 Button("Done") { showsOptions = false }.buttonStyle(.plain)
             }.padding()
             Form {
+                Section("Public transport") {
+                    Toggle("Filter transport modes", isOn: $model.options.filterTransportModes)
+                    if model.options.filterTransportModes {
+                        ForEach(DirectionsPublicTransportMode.allCases, id: \.self) { mode in
+                            Toggle(isOn: Binding(
+                                get: { model.options.transportModes.contains(mode) },
+                                set: { enabled in
+                                    if enabled { model.options.transportModes.insert(mode) }
+                                    else { model.options.transportModes.remove(mode) }
+                                }
+                            )) {
+                                Text(mode.localizedName)
+                            }
+                        }
+                    }
+                }
                 Toggle("Cycle to and from transit", isOn: $model.options.cycling)
                 Section("Speed") {
                     Text("Walking pace: \(model.options.walkingPace / 60, specifier: "%.1f") min/km")
@@ -582,6 +598,9 @@ struct TripPlannerScreen: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            Button("Reset options") { model.options = DirectionsOptions() }
+                .buttonStyle(.borderedProminent)
+                .padding()
         }.background(Color(uiColor: .systemGroupedBackground))
     }
     private func limit(_ title: String, value: Binding<Double>) -> some View {
@@ -974,5 +993,20 @@ extension DirectionsLeg {
         let value = (routeColor ?? "").replacingOccurrences(of: "#", with: "")
         guard value.count == 6, let hex = UInt32(value, radix: 16) else { return street ? .systemGray : .systemBlue }
         return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+    }
+}
+
+private extension DirectionsPublicTransportMode {
+    var localizedName: LocalizedStringKey {
+        switch self {
+        case .train: return "Train"
+        case .bus: return "Bus"
+        case .metro: return "Metro"
+        case .tram: return "Tram"
+        case .boat: return "Boat"
+        case .funicular: return "Funicular / cog railway"
+        case .aerialTramway: return "Aerial tramway"
+        case .coach: return "Coach"
+        }
     }
 }
