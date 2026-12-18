@@ -45,44 +45,81 @@ struct SavedJourneysScreen: View {
         Array(Set(rows.map(\.dayKey))).sorted()
     }
 
+    @ViewBuilder
+    private var emptyState: some View {
+        if #available(iOS 17.0, *) {
+            ContentUnavailableView {
+                Label("No journeys saved", systemImage: "star")
+            } description: {
+                Text("Star a journey in the planner to find it here.")
+            } actions: {
+                Button("Back to map", action: onBack)
+                    .buttonStyle(.borderedProminent)
+            }
+        } else {
+            VStack(spacing: 12) {
+                Label("No journeys saved", systemImage: "star")
+                    .font(.headline)
+                Text("Star a journey in the planner to find it here.")
+                    .foregroundStyle(.secondary)
+                Button("Back to map", action: onBack)
+                    .buttonStyle(.borderedProminent)
+            }
+            .multilineTextAlignment(.center)
+            .padding()
+        }
+    }
+
+    private func journeyRow(_ row: Row) -> some View {
+        let title = "\(row.originName) → \(row.destinationName)"
+        return Button {
+            onOpen(row.snapshot)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                JourneyPreview(itinerary: row.itinerary, compact: false)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("trips.saved.\(row.id)")
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                model.removeSavedJourney(id: row.id)
+            } label: {
+                Label("Remove", systemImage: "star.slash")
+            }
+            .disabled(model.savingJourney)
+        }
+    }
+
     var body: some View {
+        if #available(iOS 17.0, *) {
+            screen.onChange(of: scenePhase) { _, phase in
+                if phase == .active { model.pruneExpiredSavedJourneys() }
+            }
+        } else {
+            screen.onChange(of: scenePhase) { phase in
+                if phase == .active { model.pruneExpiredSavedJourneys() }
+            }
+        }
+    }
+
+    private var screen: some View {
         NavigationStack {
             Group {
                 if rows.isEmpty {
-                    ContentUnavailableView {
-                        Label("No journeys saved", systemImage: "star")
-                    } description: {
-                        Text("Star a journey in the planner to find it here.")
-                    } actions: {
-                        Button("Back to map", action: onBack)
-                            .buttonStyle(.borderedProminent)
-                    }
+                    emptyState
                 } else {
                     List {
                         ForEach(days, id: \.self) { day in
                             Section {
                                 ForEach(rows.filter { $0.dayKey == day }) { row in
-                                    Button {
-                                        onOpen(row.snapshot)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            Text("\(row.originName) → \(row.destinationName)")
-                                                .font(.headline)
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(2)
-                                            JourneyPreview(itinerary: row.itinerary, compact: false)
-                                        }
-                                        .padding(.vertical, 6)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("trips.saved.\(row.id)")
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                        Button("Remove", systemImage: "star.slash", role: .destructive) {
-                                            model.removeSavedJourney(id: row.id)
-                                        }
-                                        .disabled(model.savingJourney)
-                                    }
+                                    journeyRow(row)
                                 }
                             } header: {
                                 Text(rows.first(where: { $0.dayKey == day })?.dayLabel ?? "")
@@ -96,7 +133,7 @@ struct SavedJourneysScreen: View {
             .navigationTitle("Trips")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button(action: onBack) {
                         Label("Back", systemImage: "chevron.left")
                     }
@@ -106,8 +143,5 @@ struct SavedJourneysScreen: View {
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .onAppear { model.pruneExpiredSavedJourneys() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.pruneExpiredSavedJourneys() }
-        }
     }
 }
