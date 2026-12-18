@@ -6,6 +6,7 @@
 enum LayersPerCategory {
 
     static let Bus = BusCategory()
+    static let Coach = CoachCategory()
     static let Other = OtherCategory()
     static let IntercityRail = IntercityRailCategory()
     static let Metro = MetroCategory()
@@ -35,6 +36,16 @@ enum LayersPerCategory {
         let Labeldots = "bus-labeldots"
         let Pointing = "bus-pointing"
         let PointingShell = "bus-pointingshell"
+    }
+
+    /// Coach (GTFS route type 200). Has its own shapes, stops and live vehicles.
+    struct CoachCategory {
+        let Shapes = "coach-shapes"
+        let LabelShapes = "coach-labelshapes"
+        let Stops = "coach-stops"
+        let LabelStops = "coach-labelstops"
+        let Livedots = "coach-livedots"
+        let Labeldots = "coach-labeldots"
     }
 
     struct OtherCategory {
