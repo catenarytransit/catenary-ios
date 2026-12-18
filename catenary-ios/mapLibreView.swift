@@ -478,7 +478,8 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         LayersPerCategory.IntercityRail.Shapes, LayersPerCategory.IntercityRail.LabelShapes,
         LayersPerCategory.Metro.Shapes, LayersPerCategory.Metro.LabelShapes,
         LayersPerCategory.Tram.Shapes, LayersPerCategory.Tram.LabelShapes,
-        LayersPerCategory.Other.Shapes, LayersPerCategory.Other.LabelShapes
+        LayersPerCategory.Other.Shapes, LayersPerCategory.Other.LabelShapes,
+        LayersPerCategory.Other.FerryShapes
     ]
 
     // Actual style layer identifiers, not the OpenMapTiles source layer 'poi'.
@@ -532,7 +533,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         )
 
         var seen = Set<String>()
-        let options = transitFeatures.compactMap { makeOption(from: $0) }
+        var options = transitFeatures.compactMap { makeOption(from: $0) }
             .filter { seen.insert($0.id).inserted }
 
         if options.isEmpty {
@@ -558,19 +559,42 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             }
         }
 
-        // Route evaluation happens on Birch, not on the UI thread. This also
-        // means buses aren't queried at country-level zoom or while disabled.
-        let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
-        let candidate = RouteClickLookup(
-            latitude: coordinate.latitude, longitude: coordinate.longitude,
-            zoom: mapView.zoomLevel,
-            bus: layerSettings.bus.shapes || layerSettings.bus.labelshapes,
-            localRail: layerSettings.localrail.shapes || layerSettings.localrail.labelshapes,
-            intercityRail: layerSettings.intercityrail.shapes || layerSettings.intercityrail.labelshapes,
-            other: layerSettings.other.shapes || layerSettings.other.labelshapes,
-            coach: layerSettings.coach.shapes || layerSettings.coach.labelshapes
+        // MapLibre restricts these hits to the rendered lines and labels.
+        let shapes = mapView.visibleFeatures(
+            in: hitArea, inStyleLayersWithIdentifiers: shapeLayerIDs, predicate: nil
         )
-        let lookup: RouteClickLookup? = candidate.hasEligibleLayers ? candidate : nil
+        var pending = [RailSegmentKey]()
+        var seenKeys = Set<RailSegmentKey>()
+        for feature in shapes {
+            guard let chateau = string(feature, keys: ["chateau", "chateau_id"]),
+                  let type = integer(feature, keys: ["route_type"]) else { continue }
+            let isCorridor = type == 2 && string(feature, keys: ["geometry_type"]) == "segment"
+            let ids = string(feature, keys: ["route_id"]).map { [$0] }
+                ?? RouteClickAPI.routeIDs(feature.attributes["routes"])
+            if ids.isEmpty {
+                guard isCorridor, string(feature, keys: ["scope"]) == "operator_map",
+                      let feed = string(feature, keys: ["onestop_feed_id"]),
+                      let group = feature.attributes["group_id"] as? String,
+                      let segment = string(feature, keys: ["segment_id"]),
+                      segment.count == 64, segment.allSatisfy({ $0.isHexDigit }) else { continue }
+                let key = RailSegmentKey(onestop_feed_id: feed, chateau: chateau,
+                                         group_id: group, segment_id: segment)
+                if seenKeys.insert(key).inserted { pending.append(key) }
+                continue
+            }
+            let label = string(feature, keys: ["route_label", "short_name", "long_name"])
+            let color = string(feature, keys: ["color", "colour"]) ?? "515152"
+            for id in ids {
+                let name = isCorridor
+                    ? RailSegmentRoute(chateau: chateau, route_id: id, name: label, color: color).displayName
+                    : (label ?? id)
+                let option = MapSelectionOption(data: .route(
+                    chateauID: chateau, routeID: id, colour: color, name: name, routeType: type
+                ))
+                if seen.insert(option.id).inserted { options.append(option) }
+            }
+        }
+        let lookup = pending.isEmpty ? nil : RouteClickLookup(segments: pending)
         guard !options.isEmpty || lookup != nil else { return }
 
         let destination: CatenaryStackItem
