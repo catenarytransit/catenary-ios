@@ -61,6 +61,7 @@ private struct RouteScreenResponse: Decodable, Sendable {
     let directionPatterns: [String: RoutePattern]
     let shapesPolyline: [String: String]
     let stops: [String: RoutePatternStop]
+    let connections: ContextStopConnections
 
     enum CodingKeys: String, CodingKey {
         case color
@@ -91,6 +92,7 @@ private struct RouteScreenResponse: Decodable, Sendable {
         directionPatterns = try container.decodeIfPresent([String: RoutePattern].self, forKey: .directionPatterns) ?? [:]
         shapesPolyline = try container.decodeIfPresent([String: String].self, forKey: .shapesPolyline) ?? [:]
         stops = try container.decodeIfPresent([String: RoutePatternStop].self, forKey: .stops) ?? [:]
+        connections = try ContextStopConnections(from: decoder)
     }
 }
 
@@ -306,11 +308,33 @@ struct RouteScreen: View {
               let id = activePatternID,
               let pattern = route.directionPatterns[id] else { return }
         let rows = pattern.rows.sorted { $0.stopSequence < $1.stopSequence }
-        let stops = rows.compactMap { row -> TransitMapStop? in
-            guard let stop = route.stops[row.stopID] else { return nil }
-            let coordinate = TransitMapCoordinate(latitude: stop.latitude, longitude: stop.longitude)
+        let candidates = rows.compactMap { row -> (id: String, name: String, coordinate: TransitMapCoordinate, score: Int)? in
+            guard let child = route.stops[row.stopID] else { return nil }
+            // Keep existing platform marker positions; aggregate their parent
+            // station connections for ranking without moving the marker.
+            let coordinate = TransitMapCoordinate(latitude: child.latitude, longitude: child.longitude)
             guard coordinate.isValid else { return nil }
-            return TransitMapStop(id: row.stopID, name: stop.name, coordinate: coordinate)
+            let score = route.connections.score(
+                stopIDs: [row.stopID] + (child.parentStation.map { [$0] } ?? []),
+                chateauID: chateauID, routeID: routeID
+            )
+            return (row.stopID, child.name, coordinate, score)
+        }
+        let ranks = ContextStopLabels.rank(candidates.map {
+            ContextStopLabelCandidate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude,
+                                      connectionScore: $0.score)
+        }, routeType: route.routeType)
+        // Retain the best-ranked occurrence when a route pattern visits the
+        // same stop twice, so a circular route's terminus cannot be lost.
+        let indices = candidates.indices.sorted {
+            ranks[$0].sortKey == ranks[$1].sortKey ? $0 < $1 : ranks[$0].sortKey < ranks[$1].sortKey
+        }
+        var seen = Set<String>()
+        let stops = indices.compactMap { index -> TransitMapStop? in
+            let stop = candidates[index]
+            guard seen.insert(stop.id).inserted else { return nil }
+            return TransitMapStop(id: stop.id, name: stop.name, label: stop.name,
+                                  coordinate: stop.coordinate, labelRank: ranks[index])
         }
         let shapeID = pattern.directionPattern.shapeID
         let encoded = shapeID.flatMap { route.shapesPolyline[$0] ?? model.loadedShapes[$0] }

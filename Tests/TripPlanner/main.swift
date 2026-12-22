@@ -305,3 +305,84 @@ expect(!SearchHistoryStore.matchingItems(for: "not-the-same-place").contains(whe
 expect(SearchHistoryStore.normalizedSearchText("  CAFÉ   PRIMROSE  ") == "cafe primrose",
     "History normalizes accents and repeated whitespace")
 print("Search history instant visited-place prefix matching passed")
+
+// Connection-aware labels, ported from catenary-web #445.
+let connectionsFixture = #"""
+{
+    "connections_per_stop": {
+        "platform": {"local":["rail","bus","selected"],"other":["bus"]},
+        "station": {"local":["rail","rail","metro","tram","missing"]}
+    },
+    "connecting_routes": {
+        "local": {"rail":{"route_type":2},"bus":{"route_type":3},"selected":{"route_type":2},
+                  "metro":{"route_type":1},"tram":{"route_type":0}},
+        "other": {"bus":{"route_type":3}}
+    }
+}
+"""#
+let tripConnections = try JSONDecoder().decode(SingleTripDataResponse.self, from: Data(connectionsFixture.utf8))
+expect(tripConnections.connections.score(stopIDs: ["platform", "station"], chateauID: "local", routeID: "selected") == 12,
+       "Connection weights, unique chateau/route IDs, station/platform deduplication and selected-route exclusion")
+let restoredConnections = try JSONDecoder().decode(SingleTripDataResponse.self, from: JSONEncoder().encode(tripConnections))
+expect(restoredConnections.connections == tripConnections.connections, "Connection metadata survives encoding")
+let noConnections = try JSONDecoder().decode(SingleTripDataResponse.self, from: Data("{}".utf8))
+expect(noConnections.connections.score(stopIDs: ["platform"], chateauID: "local", routeID: nil) == 0,
+       "Missing optional connection metadata remains usable")
+let malformedConnections = try JSONDecoder().decode(SingleTripDataResponse.self,
+    from: Data(#"{"connections_per_stop":[],"connecting_routes":null}"#.utf8))
+expect(malformedConnections.connections.score(stopIDs: ["platform"], chateauID: "local", routeID: nil) == 0,
+       "Malformed optional connection metadata remains usable")
+
+func mapLabelStops(_ count: Int, step: Double = 0.025,
+                   score: (Int) -> Int = { _ in 0 }) -> [ContextStopLabelCandidate] {
+    (0..<count).map { ContextStopLabelCandidate(latitude: 0, longitude: Double($0) * step, connectionScore: score($0)) }
+}
+
+for (type, minimum, full) in [(3, 10, 13), (11, 10, 13), (700, 10, 13), (200, 7, 13),
+                               (209, 7, 13), (0, 7, 11), (1, 7, 11), (2, 3, 10), (100, 3, 10)] {
+    let ranking = ContextStopLabels.rank(mapLabelStops(20), routeType: type)
+    expect(ranking.first?.minimumZoom == minimum && ranking.first?.terminalRole == 1,
+           "First stop at mode minimum")
+    expect(ranking.last?.minimumZoom == minimum && ranking.last?.terminalRole == 2,
+           "Last stop at mode minimum")
+    expect(ranking.allSatisfy { $0.minimumZoom >= minimum && $0.minimumZoom <= full },
+           "All stops eligible by the full-detail zoom")
+}
+let coachRanking = ContextStopLabels.rank(mapLabelStops(10, step: 0.4) { $0 == 3 ? 4 : 0 }, routeType: 200)
+expect(coachRanking[3].minimumZoom == 7 && coachRanking.filter { $0.minimumZoom == 7 }.count < 10,
+       "A major coach transfer can appear at z7 without labelling every stop")
+let preferredRanking = ContextStopLabels.rank(mapLabelStops(20) { $0 == 6 ? 4 : ($0 == 5 ? 2 : 0) }, routeType: 3)
+expect(preferredRanking[6].minimumZoom == 10 && preferredRanking[5].minimumZoom > 10,
+       "Rail interchange wins over nearby weaker bus connections")
+let mixedRoute = mapLabelStops(40) { $0 < 20 ? 15 : 0 }
+let mixedRanking = ContextStopLabels.rank(mixedRoute, routeType: 3)
+expect(mixedRanking[20..<39].contains { $0.minimumZoom == 10 }, "Quiet rural portions retain labels")
+expect(mixedRanking.filter { $0.minimumZoom <= 10 }.count < mixedRanking.filter { $0.minimumZoom <= 11 }.count,
+       "Progressively reveal more stops")
+expect(mixedRanking == ContextStopLabels.rank(mixedRoute, routeType: 3), "Deterministic ranking")
+expect(ContextStopLabels.rank([], routeType: 3).isEmpty, "Empty route")
+expect(ContextStopLabels.rank(mapLabelStops(1), routeType: 3).first?.terminalRole == 1, "Single stop")
+let closedLoop = mapLabelStops(20) + mapLabelStops(1)
+let loopRanking = ContextStopLabels.rank(closedLoop, routeType: 3)
+expect(loopRanking.first?.terminalRole == 1 && loopRanking.last?.terminalRole == 2,
+       "Repeated endpoint visits receive distinct terminal roles")
+let crossing = [179.99, 180, -179.99].map {
+    ContextStopLabelCandidate(latitude: 0, longitude: $0, connectionScore: 0)
+}
+expect(ContextStopLabels.rank(crossing, routeType: 3)[1].minimumZoom > 10, "Short antimeridian crossing")
+
+let timedStop = try JSONDecoder().decode(SingleTripStopTime.self, from: Data(
+    #"{"stop_id":"hub","name":"Hub","longitude":0,"latitude":0,"timezone":"UTC","scheduled_departure_time_unix_seconds":3600,"schedule_relationship":1}"#.utf8
+))
+var timedState = SingleTripStopState(raw: timedStop, realtimeArrivalTime: 7200, realtimeDepartureTime: 7500,
+                                   realtimeArrivalDifference: nil, realtimeDepartureDifference: nil)
+let mapFormatter = DateFormatter()
+mapFormatter.calendar = Calendar(identifier: .gregorian)
+mapFormatter.locale = Locale(identifier: "en_GB_POSIX")
+mapFormatter.dateFormat = "HH:mm"
+expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 02:05 Hub", "Realtime departure and cancellation")
+timedState.realtimeDepartureTime = nil
+expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 02:00 Hub", "Realtime arrival fallback")
+timedState.realtimeArrivalTime = nil
+expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 01:00 Hub", "Scheduled departure fallback")
+print("Context stop connection decoding, ranking, termini, zoom thresholds and arrival labels passed")

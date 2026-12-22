@@ -53,6 +53,9 @@ struct SingleTripScreen: View {
             .catenaryOnChange(of: model.trackedVehicle) { _, _ in
                 updateVehicleMapContext()
             }
+            .catenaryOnChange(of: model.stopTimes) { _, _ in
+                updateMapContext()
+            }
             .catenaryOnChange(of: model.currentAtStopIndex) { _, _ in
                 scrollToCurrentStopIfNeeded(proxy)
             }
@@ -72,15 +75,32 @@ struct SingleTripScreen: View {
     }
 
     private func updateMapContext() {
-        let data = model.tripData
-        let line = TransitPolylineDecoder.decode(data?.shapePolyline)
-        let stops = model.stopTimes.compactMap { stop -> TransitMapStop? in
+        guard let data = model.tripData else { return }
+        let line = TransitPolylineDecoder.decode(data.shapePolyline)
+        let candidates = model.stopTimes.compactMap { stop -> (state: SingleTripStopState, coordinate: TransitMapCoordinate)? in
             let coordinate = TransitMapCoordinate(latitude: stop.raw.latitude, longitude: stop.raw.longitude)
             guard coordinate.isValid else { return nil }
-            return TransitMapStop(id: stop.raw.stopID, name: stop.displayName, coordinate: coordinate)
+            return (stop, coordinate)
+        }
+        let ranks = ContextStopLabels.rank(candidates.map {
+            ContextStopLabelCandidate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude,
+                connectionScore: data.connections.score(stopIDs: [$0.state.raw.stopID],
+                    chateauID: selection.chateauID, routeID: data.routeID ?? selection.routeID))
+        }, routeType: data.routeType ?? selection.routeType)
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_GB_POSIX")
+        formatter.dateFormat = "HH:mm"
+        // Keep repeated visits to the same stop: a loop may have different
+        // arrival/departure times at its first and last visits.
+        let stops = candidates.enumerated().map { index, candidate in
+            let stop = candidate.state
+            return TransitMapStop(id: stop.raw.stopID, name: stop.displayName,
+                label: stop.contextMapLabel(tripTimezone: data.timezone, formatter: formatter),
+                coordinate: candidate.coordinate, labelRank: ranks[index])
         }
         viewObject.setSelectedTransitContext(SelectedTransitMapContext(
-            id: mapContextID, colorHex: data?.color ?? "808080", line: line, stops: stops,
+            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops,
             vehicle: model.trackedVehicle?.coordinate
         ))
     }

@@ -808,6 +808,13 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
                 .makeStyleLayer(style: style)
                 .makeMLNStyleLayer()
 
+            // The pinned Swift DSL does not expose these symbol properties.
+            if definition.identifier == "selected-transit-stops-label",
+               let symbol = configuredLayer as? MLNSymbolStyleLayer {
+                symbol.symbolSortKey = NSExpression(forKeyPath: "context_label_sort_key")
+                symbol.textVariableAnchor = NSExpression(forConstantValue: ["left", "right", "top", "bottom"])
+            }
+
             configuredLayer.isVisible = definition.isVisible
             if let minimumZoomLevel = definition.minimumZoomLevel {
                 configuredLayer.minimumZoomLevel = minimumZoomLevel
@@ -879,6 +886,10 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             destination.textOffset = source.textOffset
             destination.textFontNames = source.textFontNames
             destination.textAllowsOverlap = source.textAllowsOverlap
+            if source.identifier == "selected-transit-stops-label" {
+                destination.symbolSortKey = source.symbolSortKey
+                destination.textVariableAnchor = source.textVariableAnchor
+            }
             destination.textHaloColor = source.textHaloColor
             destination.textHaloWidth = source.textHaloWidth
             destination.textHaloBlur = source.textHaloBlur
@@ -993,19 +1004,27 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             && lhs.startTime == rhs.startTime
     }
     func updateTransitContext(_ context: SelectedTransitMapContext?) {
-        let geometryChanged = currentTransitContext?.line != context?.line
-            || currentTransitContext?.stops != context?.stops
-            || currentTransitContext?.colorHex != context?.colorHex
+        let previous = currentTransitContext
         currentTransitContext = context
-        publishTransitContext(geometryChanged: geometryChanged)
+        publishTransitContext(
+            updateLine: previous?.line != context?.line,
+            updateStops: previous?.stops != context?.stops,
+            updateVehicle: previous?.vehicle != context?.vehicle,
+            updateColor: previous?.colorHex != context?.colorHex
+        )
     }
 
-    private func publishTransitContext(geometryChanged: Bool = true) {
+    private func publishTransitContext(
+        updateLine: Bool = true,
+        updateStops: Bool = true,
+        updateVehicle: Bool = true,
+        updateColor: Bool = true
+    ) {
         guard let style = mapView?.style else { return }
         let context = currentTransitContext
         let mainSource = style.source(withIdentifier: "selected-transit-line") as? MLNShapeSource
         let stopsSource = style.source(withIdentifier: "selected-transit-stops") as? MLNShapeSource
-        if geometryChanged, let mainSource {
+        if updateLine, let mainSource {
             let points = context?.line ?? []
             if points.count >= 2 {
                 var coords = points.map(\.coordinate)
@@ -1014,16 +1033,24 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
                 mainSource.shape = MLNShapeCollectionFeature(shapes: [])
             }
         }
-        if geometryChanged, let stopsSource {
+        if updateStops, let stopsSource {
             let stops: [MLNShape & MLNFeature] = (context?.stops ?? []).map { stop in
                 let feature = MLNPointFeature()
                 feature.coordinate = stop.coordinate.coordinate
-                feature.attributes = ["name": stop.name, "stop_id": stop.id]
+                feature.attributes = [
+                    "name": stop.name,
+                    "stop_id": stop.id,
+                    "label": stop.label,
+                    "context_label_min_zoom": stop.labelRank.minimumZoom,
+                    "context_label_sort_key": stop.labelRank.sortKey,
+                    "context_label_terminal_role": stop.labelRank.terminalRole
+                ]
                 return feature
             }
             stopsSource.shape = MLNShapeCollectionFeature(shapes: stops)
         }
-        if let vehicleSource = style.source(withIdentifier: "selected-transit-vehicle") as? MLNShapeSource {
+        if updateVehicle,
+           let vehicleSource = style.source(withIdentifier: "selected-transit-vehicle") as? MLNShapeSource {
             let features: [MLNShape & MLNFeature]
             if let point = context?.vehicle {
                 let feature = MLNPointFeature()
@@ -1034,7 +1061,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             }
             vehicleSource.shape = MLNShapeCollectionFeature(shapes: features)
         }
-        guard geometryChanged else { return }
+        guard updateColor else { return }
         let colorText = (context?.colorHex ?? "808080").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let rgb = Int(colorText, radix: 16)
         let color: UIColor
@@ -2656,6 +2683,25 @@ struct mapLibreView: View, Equatable {
             .textHaloWidth(1)
     }
 
+    /// Return empty text for ineligible stops rather than making invisible
+    /// symbols reserve collision space. The outer step expression is evaluated
+    /// by MapLibre on zoom changes; no camera callbacks or source rebuilds.
+    private func selectedTransitLabelText() -> NSExpression {
+        var stops: [Int: NSExpression] = [:]
+        for zoom in 3...13 {
+            stops[zoom] = NSExpression(
+                forConditional: NSPredicate(format: "context_label_min_zoom <= %d", zoom),
+                trueExpression: NSExpression(forKeyPath: "label"),
+                falseExpression: NSExpression(forConstantValue: "")
+            )
+        }
+        return NSExpression(
+            forMLNStepping: .zoomLevelVariable,
+            from: NSExpression(forConstantValue: ""),
+            stops: NSExpression(forConstantValue: stops)
+        )
+    }
+
     @MapViewContentBuilder
     var selectedTransitLayer: some StyleLayerCollection {
         let line = ShapeSource(identifier: "selected-transit-line") {}
@@ -2680,6 +2726,51 @@ struct mapLibreView: View, Equatable {
             .radius(9)
             .strokeColor(.white)
             .strokeWidth(3)
+
+        SymbolStyleLayer(identifier: "selected-transit-stops-label", source: stops)
+            .text(expression: selectedTransitLabelText())
+            .textFontNames(["Arimo-Medium"])
+            .textFontSize(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                          stops: NSExpression(forConstantValue: [3: 9, 7: 10, 10: 11, 14: 13]))
+            .textOffset(CGVector(dx: 0.5, dy: 0.2))
+            .textColor(colorScheme == .dark ? .white : .black)
+            .textHaloColor(colorScheme == .dark ? UIColor.black : UIColor.white)
+            .textHaloWidth(1)
+            .textAllowsOverlap(false)
+            .predicate(NSPredicate(format: "context_label_terminal_role == 0"))
+            .minimumZoomLevel(3)
+            .renderAbove(.all)
+
+        // Separate layers let the termini reserve collision space above other
+        // stops and use opposite anchors when a loop ends where it started.
+        SymbolStyleLayer(identifier: "selected-transit-first-stop-label", source: stops)
+            .text(expression: selectedTransitLabelText())
+            .textFontNames(["Arimo-Bold"])
+            .textFontSize(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                          stops: NSExpression(forConstantValue: [3: 9, 7: 10, 10: 11, 14: 14]))
+            .textOffset(CGVector(dx: 0.5, dy: 0))
+            .textAnchor("left")
+            .textColor(colorScheme == .dark ? .white : .black)
+            .textHaloColor(colorScheme == .dark ? UIColor.black : UIColor.white)
+            .textHaloWidth(1)
+            .textAllowsOverlap(true)
+            .predicate(NSPredicate(format: "context_label_terminal_role == 1"))
+            .minimumZoomLevel(3)
+            .renderAbove(.all)
+
+        SymbolStyleLayer(identifier: "selected-transit-last-stop-label", source: stops)
+            .text(expression: selectedTransitLabelText())
+            .textFontNames(["Arimo-Bold"])
+            .textFontSize(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil,
+                          stops: NSExpression(forConstantValue: [3: 9, 7: 10, 10: 11, 14: 14]))
+            .textOffset(CGVector(dx: -0.5, dy: 0))
+            .textAnchor("right")
+            .textColor(colorScheme == .dark ? .white : .black)
+            .textHaloColor(colorScheme == .dark ? UIColor.black : UIColor.white)
+            .textHaloWidth(1)
+            .textAllowsOverlap(true)
+            .predicate(NSPredicate(format: "context_label_terminal_role == 2"))
+            .minimumZoomLevel(3)
             .renderAbove(.all)
     }
 
