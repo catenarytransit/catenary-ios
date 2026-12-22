@@ -234,6 +234,7 @@ struct SingleTripDataResponse: Codable, Equatable {
     let alerts: [String: SingleTripAlert]
     let isCancelled: Bool?
     let deleted: Bool?
+    let connections: ContextStopConnections
 
     enum CodingKeys: String, CodingKey {
         case color
@@ -280,6 +281,7 @@ struct SingleTripDataResponse: Codable, Equatable {
         alerts = try container.decodeIfPresent([String: SingleTripAlert].self, forKey: .alerts) ?? [:]
         isCancelled = try container.decodeIfPresent(Bool.self, forKey: .isCancelled)
         deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted)
+        connections = try ContextStopConnections(from: decoder)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -304,6 +306,7 @@ struct SingleTripDataResponse: Codable, Equatable {
         try container.encode(alerts, forKey: .alerts)
         try container.encodeIfPresent(isCancelled, forKey: .isCancelled)
         try container.encodeIfPresent(deleted, forKey: .deleted)
+        try connections.encode(to: encoder)
     }
 }
 
@@ -437,6 +440,23 @@ struct SingleTripStopState: Identifiable, Equatable {
     var displayName: String {
         let trimmed = raw.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed?.isEmpty == false ? trimmed! : raw.stopID
+    }
+
+    /// Prefer current realtime times and use the stop's timezone, then
+    /// the trip timezone, just as the timetable does.
+    func contextMapLabel(tripTimezone: String?, formatter: DateFormatter) -> String {
+        let time = realtimeDepartureTime ?? realtimeArrivalTime
+            ?? raw.scheduledDepartureTimeUnixSeconds ?? raw.scheduledArrivalTimeUnixSeconds
+            ?? raw.interpolatedStoptimeUnixSeconds
+        var pieces: [String] = []
+        if isCancelled { pieces.append("(X)") }
+        if let time {
+            formatter.timeZone = TimeZone(identifier: raw.timezone ?? "")
+                ?? TimeZone(identifier: tripTimezone ?? "") ?? .autoupdatingCurrent
+            pieces.append(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(time))))
+        }
+        pieces.append(displayName)
+        return pieces.joined(separator: " ")
     }
 
     var isCancelled: Bool { raw.scheduleRelationship == 1 }
