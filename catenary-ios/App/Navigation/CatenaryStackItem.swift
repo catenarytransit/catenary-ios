@@ -21,6 +21,7 @@ enum CatenaryStackItem: Hashable, Identifiable {
     case nearbyDepartures(chateauID: String, latitude: Double, longitude: Double)
     case mapSelectionScreen(options: [MapSelectionOption], lookup: RouteClickLookup? = nil)
     case tripPlanner
+    case evacuation(details: EvacuationDetails)
     case settings
     case block(chateauID: String, blockID: String, serviceDate: String)
     case osmItem(
@@ -58,6 +59,7 @@ enum CatenaryStackItem: Hashable, Identifiable {
             let location = lookup.map { "|\($0.latitude)|\($0.longitude)|\($0.zoom)" } ?? ""
             return "selection|" + options.map(\.id).joined(separator: ",") + location
         case .tripPlanner: return "trip-planner"
+        case let .evacuation(details): return "evacuation|" + details.identity
         case .settings:
             return "settings"
         case let .block(chateauID, blockID, serviceDate):
