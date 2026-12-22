@@ -53,7 +53,9 @@ struct TransitMapCoordinate: Equatable {
 struct TransitMapStop: Equatable {
     let id: String
     let name: String
+    let label: String
     let coordinate: TransitMapCoordinate
+    let labelRank: ContextStopLabelRank
 }
 
 /// Context for the visible trip or route screen. The owner ID prevents an older
