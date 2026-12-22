@@ -166,7 +166,7 @@ enum MapSelectionSelector: Hashable, Identifiable {
         case let .route(chateauID, routeID, _, _, _):
             return .route(chateauID: chateauID, routeID: routeID)
         case let .vehicle(chateauID, vehicleID, routeID, _, _, _, _, _, routeType, _, _, gtfsID, tripID, startTime, startDate):
-            if tripID != nil || routeID != nil {
+            if tripID?.isEmpty == false || (vehicleID == nil && gtfsID == chateauID && routeID != nil) {
                 return .singleTrip(
                     chateauID: chateauID,
                     tripID: tripID,

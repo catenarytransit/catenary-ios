@@ -63,6 +63,7 @@ struct SelectedTransitMapContext: Equatable {
     let colorHex: String
     let line: [TransitMapCoordinate]
     let stops: [TransitMapStop]
+    var vehicle: TransitMapCoordinate? = nil
 }
 
 /// GTFS/Google encoded polylines use 1e5 coordinates and zig-zag varints.

@@ -18,13 +18,16 @@ final class SingleTripViewModel: ObservableObject {
     let selection: SingleTripSelection
 
     private let socket: RamondaWebSocket
+    private let followsPhysicalVehicle: Bool
     private var cancellables = Set<AnyCancellable>()
     private var clockTask: Task<Void, Never>?
-    private var vehiclePollTask: Task<Void, Never>?
+    private let subscriptionOwner = UUID()
+    @Published private(set) var trackedVehicle: RamondaTrackedVehicle?
     private var hasStarted = false
 
-    init(selection: SingleTripSelection, socket: RamondaWebSocket? = nil) {
+    init(selection: SingleTripSelection, socket: RamondaWebSocket? = nil, followsPhysicalVehicle: Bool = false) {
         self.selection = selection
+        self.followsPhysicalVehicle = followsPhysicalVehicle
         self.socket = socket ?? RamondaWebSocket.shared
         bindSocket()
     }
@@ -50,10 +53,15 @@ final class SingleTripViewModel: ObservableObject {
             tripID: tripID,
             routeID: selection.routeID,
             startDate: selection.startDate,
-            startTime: selection.startTime
+            startTime: selection.startTime,
+            vehicleID: selection.vehicleID,
+            owner: subscriptionOwner
         )
+        if followsPhysicalVehicle {
+            trackedVehicle = socket.physicalVehicle
+            vehicleData = trackedVehicle?.metadata
+        }
         startClock()
-        startVehiclePolling()
     }
 
     func retry() {
@@ -70,9 +78,9 @@ final class SingleTripViewModel: ObservableObject {
         hasStarted = false
         clockTask?.cancel()
         clockTask = nil
-        vehiclePollTask?.cancel()
-        vehiclePollTask = nil
-        socket.unsubscribeTrip(chateau: selection.chateauID)
+        socket.unsubscribeTrip(owner: subscriptionOwner)
+        trackedVehicle = nil
+        vehicleData = nil
     }
 
     func activeAlerts(at date: Date = Date()) -> [(String, SingleTripAlert)] {
@@ -93,7 +101,7 @@ final class SingleTripViewModel: ObservableObject {
         socket.$errorMessage
             .compactMap { $0 }
             .sink { [weak self] message in
-                guard let self, self.tripData == nil else { return }
+                guard let self, self.hasStarted, self.socket.ownsTrip(self.subscriptionOwner), self.tripData == nil else { return }
                 self.errorMessage = message
                 self.isLoading = false
             }
@@ -102,14 +110,26 @@ final class SingleTripViewModel: ObservableObject {
         socket.$initialTrip
             .compactMap { $0 }
             .sink { [weak self] data in
-                self?.handleInitialTrip(data)
+                guard let self, self.hasStarted, self.socket.ownsTrip(self.subscriptionOwner) else { return }
+                self.handleInitialTrip(data)
             }
             .store(in: &cancellables)
 
         socket.$tripUpdate
             .compactMap { $0 }
             .sink { [weak self] update in
-                self?.handleRealtimeUpdate(update)
+                guard let self, self.hasStarted, self.socket.ownsTrip(self.subscriptionOwner) else { return }
+                self.handleRealtimeUpdate(update)
+            }
+            .store(in: &cancellables)
+
+        let vehiclePublisher = followsPhysicalVehicle ? socket.$physicalVehicle : socket.$tripVehicle
+        vehiclePublisher
+            .removeDuplicates()
+            .sink { [weak self] vehicle in
+                guard let self, self.hasStarted, self.socket.ownsTrip(self.subscriptionOwner) else { return }
+                self.trackedVehicle = vehicle
+                self.vehicleData = vehicle?.metadata
             }
             .store(in: &cancellables)
     }
@@ -122,10 +142,6 @@ final class SingleTripViewModel: ObservableObject {
         isLoading = false
         errorMessage = nil
         updateStopProgress()
-
-        Task { [weak self] in
-            await self?.fetchVehicleInfo()
-        }
     }
 
     private func handleRealtimeUpdate(_ update: SingleTripRealtimeUpdate) {
@@ -228,50 +244,6 @@ final class SingleTripViewModel: ObservableObject {
                 self.updateStopProgress()
             }
         }
-    }
-
-    private func startVehiclePolling() {
-        vehiclePollTask?.cancel()
-        vehiclePollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.fetchVehicleInfo()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
-    }
-
-    private func fetchVehicleInfo() async {
-        let vehicleID = tripData?.vehicle?.label
-            ?? tripData?.vehicle?.id
-            ?? selection.vehicleID
-        guard let vehicleID, !vehicleID.isEmpty else { return }
-
-        let chateau = encodedPathComponent(selection.chateauID)
-        let vehicle = encodedPathComponent(vehicleID)
-        guard let url = URL(
-            string: "https://birch.catenarymaps.org/get_vehicle_information_from_label/\(chateau)/\(vehicle)"
-        ) else { return }
-
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200..<300).contains(httpResponse.statusCode) else { return }
-            let decoded = try JSONDecoder().decode(
-                SingleTripVehicleRealtimeDataResponse.self,
-                from: data
-            )
-            vehicleData = decoded.data?.first
-        } catch is CancellationError {
-            return
-        } catch {
-            // Vehicle metadata is supplementary; keep the trip screen usable.
-        }
-    }
-
-    private func encodedPathComponent(_ value: String) -> String {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/?#")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
     private func updateStopProgress() {

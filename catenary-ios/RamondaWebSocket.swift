@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 private struct RamondaSubscribeTrip: Encodable, Equatable {
     let type = "subscribe_trip"
@@ -7,6 +8,12 @@ private struct RamondaSubscribeTrip: Encodable, Equatable {
     let routeID: String?
     let startDate: String?
     let startTime: String?
+    let includeVehiclePositions = true
+    let vehicleID: String?
+
+    var identity: RamondaTripIdentity {
+        .init(chateau: chateau, tripID: tripID, routeID: routeID, startDate: startDate, startTime: startTime)
+    }
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -15,6 +22,8 @@ private struct RamondaSubscribeTrip: Encodable, Equatable {
         case routeID = "route_id"
         case startDate = "start_date"
         case startTime = "start_time"
+        case includeVehiclePositions = "include_vehicle_positions"
+        case vehicleID = "vehicle_id"
     }
 }
 
@@ -43,10 +52,19 @@ final class RamondaWebSocket: NSObject, ObservableObject {
     @Published private(set) var status = "disconnected"
     @Published private(set) var initialTrip: SingleTripDataResponse?
     @Published private(set) var tripUpdate: SingleTripRealtimeUpdate?
+    @Published private(set) var tripVehicle: RamondaTrackedVehicle?
+    @Published private(set) var physicalVehicle: RamondaTrackedVehicle?
+    @Published private(set) var physicalAssignment: SingleTripSelection?
     @Published private(set) var errorMessage: String?
 
     private let decoder = RamondaMessageDecoder()
-    private var subscriptionRevision = 0
+    private var tripGeneration = 0
+    private var physicalGeneration = 0
+    private var sendTask: Task<Void, Never>?
+    private var pendingTripUpdate: SingleTripRealtimeUpdate?
+    private var tripOwner: UUID?
+    private var vehicleOwner: UUID?
+    private var activeVehicle: RamondaPhysicalSubscription?
 
     private let encoder = JSONEncoder()
     private var session: URLSession!
@@ -70,60 +88,106 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         tripID: String,
         routeID: String? = nil,
         startDate: String? = nil,
-        startTime: String? = nil
+        startTime: String? = nil,
+        vehicleID: String? = nil,
+        owner: UUID
     ) {
         let subscription = RamondaSubscribeTrip(
             chateau: chateau,
             tripID: tripID,
             routeID: routeID,
             startDate: startDate,
-            startTime: startTime
+            startTime: startTime,
+            vehicleID: vehicleID
         )
 
-        if activeSubscription != subscription {
-            subscriptionRevision &+= 1
-            initialTrip = nil
-            tripUpdate = nil
-            errorMessage = nil
+        if let previous = activeSubscription, previous != subscription {
+            sendTripUnsubscribe(previous)
         }
-
+        tripGeneration &+= 1
+        tripOwner = owner
+        initialTrip = nil
+        tripUpdate = nil
+        pendingTripUpdate = nil
+        tripVehicle = nil
+        errorMessage = nil
         activeSubscription = subscription
         isStopping = false
         ensureConnection()
-
         if status == "connected" {
             send(subscription, context: "trip subscription")
         }
     }
 
-    func unsubscribeTrip(chateau: String) {
-        subscriptionRevision &+= 1
-        let previous = activeSubscription
+    private func sendTripUnsubscribe(_ previous: RamondaSubscribeTrip) {
+        guard status == "connected" else { return }
+        send(RamondaUnsubscribeTrip(chateau: previous.chateau, tripID: previous.tripID,
+            routeID: previous.routeID, startDate: previous.startDate, startTime: previous.startTime),
+             context: "trip unsubscription")
+    }
+
+    func ownsTrip(_ owner: UUID) -> Bool { tripOwner == owner }
+
+    func unsubscribeTrip(owner: UUID) {
+        guard tripOwner == owner else { return }
+        tripGeneration &+= 1
+        if let previous = activeSubscription { sendTripUnsubscribe(previous) }
         activeSubscription = nil
-        reconnectTask?.cancel()
-        reconnectTask = nil
-
-        if status == "connected" {
-            send(
-                RamondaUnsubscribeTrip(
-                    chateau: chateau,
-                    tripID: previous?.tripID,
-                    routeID: previous?.routeID,
-                    startDate: previous?.startDate,
-                    startTime: previous?.startTime
-                ),
-                context: "trip unsubscription"
-            )
-        }
-
+        tripOwner = nil
         initialTrip = nil
         tripUpdate = nil
+        pendingTripUpdate = nil
+        tripVehicle = nil
+        closeIfIdle()
+    }
+
+    func subscribeVehicle(chateau: String, vehicleID: String?, entityID: String?, owner: UUID) {
+        if let previous = activeVehicle, status == "connected" {
+            send(previous.removing, context: "vehicle unsubscription")
+        }
+        let subscription = RamondaPhysicalSubscription(type: "subscribe_vehicle",
+            chateau: chateau, vehicleID: vehicleID, entityID: entityID)
+        activeVehicle = subscription
+        physicalGeneration &+= 1
+        vehicleOwner = owner
+        physicalVehicle = nil
+        physicalAssignment = nil
+        isStopping = false
+        ensureConnection()
+        if status == "connected" { send(subscription, context: "vehicle subscription") }
+    }
+
+    func unsubscribeVehicle(owner: UUID) {
+        guard vehicleOwner == owner else { return }
+        physicalGeneration &+= 1
+        if let previous = activeVehicle, status == "connected" {
+            send(previous.removing, context: "vehicle unsubscription")
+        }
+        activeVehicle = nil
+        vehicleOwner = nil
+        physicalVehicle = nil
+        physicalAssignment = nil
+        closeIfIdle()
+    }
+
+    private func closeIfIdle() {
+        if activeSubscription == nil && activeVehicle == nil { disconnect() }
     }
 
     func disconnect() {
-        subscriptionRevision &+= 1
         isStopping = true
+        tripGeneration &+= 1
+        physicalGeneration &+= 1
         activeSubscription = nil
+        activeVehicle = nil
+        tripOwner = nil
+        vehicleOwner = nil
+        initialTrip = nil
+        tripUpdate = nil
+        pendingTripUpdate = nil
+        tripVehicle = nil
+        physicalVehicle = nil
+        physicalAssignment = nil
         reconnectTask?.cancel()
         reconnectTask = nil
         stopLoops()
@@ -175,7 +239,7 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         pingTask?.cancel()
         pingTask = Task { [weak self, weak task] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled, let self, let task, self.status == "connected" else { return }
 
                 do {
@@ -189,20 +253,43 @@ final class RamondaWebSocket: NSObject, ObservableObject {
     }
 
     private func handle(_ message: URLSessionWebSocketTask.Message, task: URLSessionWebSocketTask) async {
-        let revision = subscriptionRevision
+        let tripRevision = tripGeneration
+        let physicalRevision = physicalGeneration
         do {
             let decoded = try await decoder.decode(message)
-            guard !Task.isCancelled, task === webSocketTask, revision == subscriptionRevision else { return }
+            guard !Task.isCancelled, task === webSocketTask else { return }
             switch decoded {
-            case .initial(let trip):
-                guard trip.tripID == activeSubscription?.tripID else { return }
+            case .initial(let identity, let trip):
+                guard tripRevision == tripGeneration, let activeSubscription,
+                      identity.map({ $0 == activeSubscription.identity }) ?? (trip.tripID == activeSubscription.tripID) else { return }
                 initialTrip = trip
                 errorMessage = nil
-            case .update(let update):
-                guard update.tripID == activeSubscription?.tripID else { return }
-                if let chateau = update.chateau, chateau != activeSubscription?.chateau { return }
-                tripUpdate = update
-            case .error(let message):
+                if let update = pendingTripUpdate {
+                    pendingTripUpdate = nil
+                    tripUpdate = update
+                }
+            case .update(let identity, let update):
+                guard tripRevision == tripGeneration, let activeSubscription,
+                      identity.map({ $0 == activeSubscription.identity }) ?? (update.tripID == activeSubscription.tripID),
+                      update.chateau == nil || update.chateau == activeSubscription.chateau else { return }
+                if initialTrip == nil { pendingTripUpdate = update }
+                else { tripUpdate = update }
+            case .vehicle(let frame):
+                if tripRevision == tripGeneration, let activeSubscription, frame.matches(activeSubscription) {
+                    let vehicle = frame.preferred(vehicleID: activeSubscription.vehicleID)
+                    if tripVehicle != vehicle { tripVehicle = vehicle }
+                } else if physicalRevision == physicalGeneration, let activeVehicle, frame.matches(activeVehicle) {
+                    let vehicle = frame.preferred(vehicleID: activeVehicle.vehicleID)
+                    if physicalVehicle != vehicle { physicalVehicle = vehicle }
+                    // An empty result is a missing position, not evidence of a trip change.
+                    if let vehicle {
+                        let assignment = vehicle.selection(chateau: frame.chateau)
+                        if physicalAssignment != assignment { physicalAssignment = assignment }
+                    }
+                }
+            case .error(let identity, let message):
+                guard tripRevision == tripGeneration, activeSubscription != nil,
+                      identity == nil || identity == activeSubscription?.identity else { return }
                 errorMessage = message ?? L10n.string(
                     "ramonda.unknown_error",
                     defaultValue: "The live trip service returned an unknown error."
@@ -211,12 +298,8 @@ final class RamondaWebSocket: NSObject, ObservableObject {
                 break
             }
         } catch {
-            guard !Task.isCancelled, task === webSocketTask, revision == subscriptionRevision else { return }
-            errorMessage = L10n.format(
-                "ramonda.decode_error",
-                defaultValue: "Unable to decode live trip data: %@",
-                error.localizedDescription
-            )
+            // A malformed supplementary frame must not interrupt arrival data.
+            return
         }
     }
 
@@ -229,18 +312,21 @@ final class RamondaWebSocket: NSObject, ObservableObject {
                 throw RamondaSocketError.invalidUTF8
             }
 
-            Task { [weak self, weak webSocketTask] in
-                guard let webSocketTask else { return }
+            let previous = sendTask
+            sendTask = Task { [weak self, weak webSocketTask] in
+                await previous?.value
+                guard !Task.isCancelled, let self, let webSocketTask, webSocketTask === self.webSocketTask else { return }
                 do {
                     try await webSocketTask.send(.string(text))
                 } catch {
-                    self?.errorMessage = L10n.format(
+                    guard webSocketTask === self.webSocketTask else { return }
+                    self.errorMessage = L10n.format(
                         "ramonda.send_error",
                         defaultValue: "Unable to send %@: %@",
                         L10n.string(context),
                         error.localizedDescription
                     )
-                    self?.handleFailure(error)
+                    self.handleFailure(error)
                 }
             }
         } catch {
@@ -263,6 +349,9 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         if let activeSubscription {
             send(activeSubscription, context: "trip subscription")
         }
+        if let activeVehicle {
+            send(activeVehicle, context: "vehicle subscription")
+        }
     }
 
     private func didClose(_ task: URLSessionWebSocketTask) {
@@ -270,6 +359,8 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         stopLoops()
         webSocketTask = nil
         status = "disconnected"
+        tripVehicle = nil
+        physicalVehicle = nil
         scheduleReconnectIfNeeded()
     }
 
@@ -280,11 +371,13 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         stopLoops()
         webSocketTask?.cancel()
         webSocketTask = nil
+        tripVehicle = nil
+        physicalVehicle = nil
         scheduleReconnectIfNeeded()
     }
 
     private func scheduleReconnectIfNeeded() {
-        guard !isStopping, activeSubscription != nil else { return }
+        guard !isStopping, activeSubscription != nil || activeVehicle != nil else { return }
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -298,6 +391,8 @@ final class RamondaWebSocket: NSObject, ObservableObject {
         receiveTask = nil
         pingTask?.cancel()
         pingTask = nil
+        sendTask?.cancel()
+        sendTask = nil
     }
 }
 
@@ -351,22 +446,26 @@ private enum RamondaSocketError: LocalizedError {
 }
 
 private enum RamondaMessage: Decodable {
-    case initial(SingleTripDataResponse)
-    case update(SingleTripRealtimeUpdate)
-    case error(String?)
+    case initial(RamondaTripIdentity?, SingleTripDataResponse)
+    case update(RamondaTripIdentity?, SingleTripRealtimeUpdate)
+    case vehicle(RamondaVehicleFrame)
+    case error(RamondaTripIdentity?, String?)
     case ignored
 
-    private enum CodingKeys: String, CodingKey { case type, data, message }
+    private enum CodingKeys: String, CodingKey { case type, data, message, subscription }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(String.self, forKey: .type) {
         case "initial_trip":
-            self = .initial(try container.decode(SingleTripDataResponse.self, forKey: .data))
+            self = .initial(try container.decodeIfPresent(RamondaTripIdentity.self, forKey: .subscription), try container.decode(SingleTripDataResponse.self, forKey: .data))
         case "update_trip":
-            self = .update(try container.decode(SingleTripRealtimeUpdate.self, forKey: .data))
+            self = .update(try container.decodeIfPresent(RamondaTripIdentity.self, forKey: .subscription), try container.decode(SingleTripRealtimeUpdate.self, forKey: .data))
+        case "initial_vehicle", "update_vehicle", "vehicle_trip_changed":
+            self = .vehicle(try RamondaVehicleFrame(from: decoder))
         case "error":
-            self = .error(try? container.decode(String.self, forKey: .message))
+            self = .error(try container.decodeIfPresent(RamondaTripIdentity.self, forKey: .subscription),
+                          try? container.decode(String.self, forKey: .message))
         default:
             self = .ignored
         }
@@ -386,5 +485,144 @@ private actor RamondaMessageDecoder {
         @unknown default:
             return .ignored
         }
+    }
+}
+
+private struct RamondaTripParams: Decodable, Equatable {
+    let tripID: String
+    let routeID: String?
+    let startDate: String?
+    let startTime: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tripID = "trip_id", routeID = "route_id", startDate = "start_date", startTime = "start_time"
+    }
+}
+
+private struct RamondaTripIdentity: Decodable, Equatable {
+    let chateau: String
+    let tripID: String
+    let routeID: String?
+    let startDate: String?
+    let startTime: String?
+
+    enum CodingKeys: String, CodingKey {
+        case chateau, tripID = "trip_id", routeID = "route_id", startDate = "start_date", startTime = "start_time"
+    }
+}
+
+private struct RamondaPhysicalSubscription: Encodable {
+    let type: String
+    let chateau: String
+    let vehicleID: String?
+    let entityID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type, chateau, vehicleID = "vehicle_id", entityID = "gtfs_rt_id"
+    }
+
+    var removing: Self {
+        .init(type: "unsubscribe_vehicle", chateau: chateau, vehicleID: vehicleID, entityID: entityID)
+    }
+}
+
+private struct RamondaVehicleFrame: Decodable {
+    struct Query: Decodable {
+        struct TripQuery: Decodable {
+            let params: RamondaTripParams
+            let vehicleID: String?
+            enum CodingKeys: String, CodingKey { case params, vehicleID = "vehicle_id" }
+        }
+        struct VehicleQuery: Decodable {
+            let vehicleID: String?
+            let entityID: String?
+            enum CodingKeys: String, CodingKey { case vehicleID = "vehicle_id", entityID = "gtfs_rt_id" }
+        }
+        let trip: TripQuery?
+        let vehicle: VehicleQuery?
+        enum CodingKeys: String, CodingKey { case trip = "Trip", vehicle = "Vehicle" }
+    }
+
+    let chateau: String
+    let query: Query
+    let vehicles: [RamondaTrackedVehicle]
+
+    func matches(_ subscription: RamondaSubscribeTrip) -> Bool {
+        guard chateau == subscription.chateau, let trip = query.trip else { return false }
+        return trip.params.tripID == subscription.tripID
+            && trip.params.routeID == subscription.routeID
+            && trip.params.startDate == subscription.startDate
+            && trip.params.startTime == subscription.startTime
+            && trip.vehicleID == subscription.vehicleID
+    }
+
+    func matches(_ subscription: RamondaPhysicalSubscription) -> Bool {
+        guard chateau == subscription.chateau, let vehicle = query.vehicle else { return false }
+        return vehicle.vehicleID == subscription.vehicleID && vehicle.entityID == subscription.entityID
+    }
+
+    func preferred(vehicleID: String?) -> RamondaTrackedVehicle? {
+        if let vehicleID, let exact = vehicles.first(where: { $0.position.vehicle?.id == vehicleID }) {
+            return exact
+        }
+        return vehicles.sorted {
+            ($0.position.timestamp ?? 0, $0.entityID) > ($1.position.timestamp ?? 0, $1.entityID)
+        }.first
+    }
+}
+
+struct RamondaTrackedVehicle: Decodable, Equatable {
+    struct Position: Decodable, Equatable {
+        struct Descriptor: Decodable, Equatable {
+            let id: String?
+            let label: String?
+        }
+        struct Trip: Decodable, Equatable {
+            let tripID: String?
+            let routeID: String?
+            let startDate: String?
+            let startTime: String?
+            enum CodingKeys: String, CodingKey {
+                case tripID = "trip_id", routeID = "route_id", startDate = "start_date", startTime = "start_time"
+            }
+        }
+        let trip: Trip?
+        let vehicle: Descriptor?
+        let position: SingleTripVehiclePosition?
+        let timestamp: Int64?
+        let routeType: Int
+        let occupancyStatus: Int?
+        let occupancyPercentage: Int?
+        enum CodingKeys: String, CodingKey {
+            case trip, vehicle, position, timestamp, routeType = "route_type"
+            case occupancyStatus = "occupancy_status", occupancyPercentage = "occupancy_percentage"
+        }
+    }
+    let entityID: String
+    let position: Position
+    enum CodingKeys: String, CodingKey { case entityID = "entity_id", position }
+
+    var coordinate: TransitMapCoordinate? {
+        guard let latitude = position.position?.latitude, let longitude = position.position?.longitude else { return nil }
+        let coordinate = TransitMapCoordinate(latitude: latitude, longitude: longitude)
+        return coordinate.isValid ? coordinate : nil
+    }
+
+    var metadata: SingleTripVehicleRealtimeData {
+        let occupancy = ["EMPTY", "MANY_SEATS_AVAILABLE", "FEW_SEATS_AVAILABLE", "STANDING_ROOM_ONLY",
+                         "CRUSHED_STANDING_ROOM_ONLY", "FULL", "NOT_ACCEPTING_PASSENGERS",
+                         "NO_DATA_AVAILABLE", "NOT_BOARDABLE"]
+        let status = position.occupancyStatus.flatMap { occupancy.indices.contains($0) ? occupancy[$0] : nil }
+        return .init(timestamp: position.timestamp, position: position.position,
+                     occupancyStatus: status, occupancyPercentage: position.occupancyPercentage,
+                     vehicle: .init(id: position.vehicle?.id, label: position.vehicle?.label,
+                                    licensePlate: nil, wheelchairAccessible: nil), trip: nil)
+    }
+
+    func selection(chateau: String) -> SingleTripSelection? {
+        guard let trip = position.trip, let tripID = trip.tripID, !tripID.isEmpty else { return nil }
+        return .init(chateauID: chateau, tripID: tripID, routeID: trip.routeID,
+                     startTime: trip.startTime, startDate: trip.startDate?.replacingOccurrences(of: "-", with: ""),
+                     vehicleID: position.vehicle?.id, routeType: position.routeType)
     }
 }
