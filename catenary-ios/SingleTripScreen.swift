@@ -15,11 +15,11 @@ struct SingleTripScreen: View {
     private var journeyRange: JourneyTripRange? {
         JourneyTripRange.resolve(stops: model.stopTimes.map(\.raw), segment: selection.journeySegment)
     }
-    private var mapContextID: String { selection.chateauID + "|trip|" + (selection.tripID ?? "") }
+    @State private var mapContextID = UUID().uuidString
 
-    init(selection: SingleTripSelection) {
+    init(selection: SingleTripSelection, followsPhysicalVehicle: Bool = false) {
         self.selection = selection
-        _model = StateObject(wrappedValue: SingleTripViewModel(selection: selection))
+        _model = StateObject(wrappedValue: SingleTripViewModel(selection: selection, followsPhysicalVehicle: followsPhysicalVehicle))
     }
 
     var body: some View {
@@ -41,6 +41,7 @@ struct SingleTripScreen: View {
             }
             .task {
                 model.start()
+                updateMapContext()
             }
             .onDisappear {
                 viewObject.clearSelectedTransitContext(id: mapContextID)
@@ -48,6 +49,9 @@ struct SingleTripScreen: View {
             }
             .catenaryOnChange(of: model.tripData) { _, _ in
                 updateMapContext()
+            }
+            .catenaryOnChange(of: model.trackedVehicle) { _, _ in
+                updateVehicleMapContext()
             }
             .catenaryOnChange(of: model.stopTimes) { _, _ in
                 updateMapContext()
@@ -58,6 +62,15 @@ struct SingleTripScreen: View {
             .catenaryOnChange(of: model.lastInactiveStopIndex) { _, _ in
                 scrollToCurrentStopIfNeeded(proxy)
             }
+        }
+    }
+
+    private func updateVehicleMapContext() {
+        if var context = viewObject.selectedTransitContext, context.id == mapContextID {
+            context.vehicle = model.trackedVehicle?.coordinate
+            viewObject.setSelectedTransitContext(context)
+        } else {
+            updateMapContext()
         }
     }
 
@@ -87,7 +100,8 @@ struct SingleTripScreen: View {
                 coordinate: candidate.coordinate, labelRank: ranks[index])
         }
         viewObject.setSelectedTransitContext(SelectedTransitMapContext(
-            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops
+            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops,
+            vehicle: model.trackedVehicle?.coordinate
         ))
     }
 
@@ -307,7 +321,9 @@ struct SingleTripScreen: View {
     private func tripMetadata(_ data: SingleTripDataResponse) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let vehicle = nonEmpty(data.vehicle?.label)
+                if let vehicle = nonEmpty(model.trackedVehicle?.position.vehicle?.label)
+                    ?? nonEmpty(model.trackedVehicle?.position.vehicle?.id)
+                    ?? nonEmpty(data.vehicle?.label)
                     ?? nonEmpty(data.vehicle?.id)
                     ?? nonEmpty(selection.vehicleID) {
                     Button {

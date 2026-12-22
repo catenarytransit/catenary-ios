@@ -56,6 +56,8 @@ private enum VehicleFeatureBuilder {
             "bearing": bearing ?? 0,
             "has_bearing": bearing != nil,
             "vehicle_id": vehicle.vehicleID ?? vehicle.id,
+            "vehicle_descriptor_id": vehicle.vehicleID ?? "",
+            "gtfs_rt_id": String(vehicle.id.dropFirst((vehicle.chateauID + "|").count)),
             "vehicle_label": vehicle.vehicleLabel ?? "",
             "vehicleIdLabel": vehicleLabel,
             "gtfs_id": vehicle.chateauID,
@@ -605,7 +607,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             let isTrajectory = vehicleID?.hasPrefix("trajectory_") == true
             return MapSelectionOption(data: .vehicle(
                 chateauID: chateauID,
-                vehicleID: isTrajectory ? nil : vehicleID,
+                vehicleID: isTrajectory ? nil : string(feature, keys: ["vehicle_descriptor_id"]),
                 routeID: string(feature, keys: ["route_id"]),
                 headsign: string(feature, keys: ["headsign", "trip_headsign"]) ?? "",
                 tripLabel: isTrajectory ? nil : string(feature, keys: ["vehicle_label", "display_name"]),
@@ -615,7 +617,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
                 routeType: routeType,
                 tripShortName: string(feature, keys: ["trip_short_name"]),
                 textColour: string(feature, keys: ["text_color", "text_colour"]) ?? "FFFFFF",
-                gtfsID: string(feature, keys: ["gtfs_id"]) ?? chateauID,
+                gtfsID: string(feature, keys: ["gtfs_rt_id", "gtfs_id"]) ?? chateauID,
                 tripID: string(feature, keys: ["trip_id", "unique_trip_id"]),
                 startTime: string(feature, keys: ["start_time"]),
                 startDate: string(feature, keys: ["start_date"])
@@ -1004,15 +1006,20 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
     func updateTransitContext(_ context: SelectedTransitMapContext?) {
         let previous = currentTransitContext
         currentTransitContext = context
-        // Timing-only changes should not rebuild the line geometry, and
-        // ordinary zoom/camera updates should not rebuild either source.
         publishTransitContext(
             updateLine: previous?.line != context?.line,
-            updateStops: previous?.stops != context?.stops
+            updateStops: previous?.stops != context?.stops,
+            updateVehicle: previous?.vehicle != context?.vehicle,
+            updateColor: previous?.colorHex != context?.colorHex
         )
     }
 
-    private func publishTransitContext(updateLine: Bool = true, updateStops: Bool = true) {
+    private func publishTransitContext(
+        updateLine: Bool = true,
+        updateStops: Bool = true,
+        updateVehicle: Bool = true,
+        updateColor: Bool = true
+    ) {
         guard let style = mapView?.style else { return }
         let context = currentTransitContext
         let mainSource = style.source(withIdentifier: "selected-transit-line") as? MLNShapeSource
@@ -1042,6 +1049,19 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             }
             stopsSource.shape = MLNShapeCollectionFeature(shapes: stops)
         }
+        if updateVehicle,
+           let vehicleSource = style.source(withIdentifier: "selected-transit-vehicle") as? MLNShapeSource {
+            let features: [MLNShape & MLNFeature]
+            if let point = context?.vehicle {
+                let feature = MLNPointFeature()
+                feature.coordinate = point.coordinate
+                features = [feature]
+            } else {
+                features = []
+            }
+            vehicleSource.shape = MLNShapeCollectionFeature(shapes: features)
+        }
+        guard updateColor else { return }
         let colorText = (context?.colorHex ?? "808080").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let rgb = Int(colorText, radix: 16)
         let color: UIColor
@@ -2686,6 +2706,7 @@ struct mapLibreView: View, Equatable {
     var selectedTransitLayer: some StyleLayerCollection {
         let line = ShapeSource(identifier: "selected-transit-line") {}
         let stops = ShapeSource(identifier: "selected-transit-stops") {}
+        let vehicle = ShapeSource(identifier: "selected-transit-vehicle") {}
 
         LineStyleLayer(identifier: "selected-transit-line-layer", source: line)
             .lineColor(.gray)
@@ -2699,6 +2720,12 @@ struct mapLibreView: View, Equatable {
             .strokeColor(.gray)
             .strokeWidth(2.5)
             .renderAbove(.all)
+
+        CircleStyleLayer(identifier: "selected-transit-vehicle-layer", source: vehicle)
+            .color(.blue)
+            .radius(9)
+            .strokeColor(.white)
+            .strokeWidth(3)
 
         SymbolStyleLayer(identifier: "selected-transit-stops-label", source: stops)
             .text(expression: selectedTransitLabelText())
