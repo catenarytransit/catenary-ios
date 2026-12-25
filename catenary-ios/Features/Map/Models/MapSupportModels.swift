@@ -53,7 +53,9 @@ struct TransitMapCoordinate: Equatable {
 struct TransitMapStop: Equatable {
     let id: String
     let name: String
+    let label: String
     let coordinate: TransitMapCoordinate
+    let labelRank: ContextStopLabelRank
 }
 
 /// Context for the visible trip or route screen. The owner ID prevents an older
@@ -63,6 +65,7 @@ struct SelectedTransitMapContext: Equatable {
     let colorHex: String
     let line: [TransitMapCoordinate]
     let stops: [TransitMapStop]
+    var vehicle: TransitMapCoordinate? = nil
 }
 
 /// GTFS/Google encoded polylines use 1e5 coordinates and zig-zag varints.

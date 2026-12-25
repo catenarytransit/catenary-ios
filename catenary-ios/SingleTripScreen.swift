@@ -15,11 +15,11 @@ struct SingleTripScreen: View {
     private var journeyRange: JourneyTripRange? {
         JourneyTripRange.resolve(stops: model.stopTimes.map(\.raw), segment: selection.journeySegment)
     }
-    private var mapContextID: String { selection.chateauID + "|trip|" + (selection.tripID ?? "") }
+    @State private var mapContextID = UUID().uuidString
 
-    init(selection: SingleTripSelection) {
+    init(selection: SingleTripSelection, followsPhysicalVehicle: Bool = false) {
         self.selection = selection
-        _model = StateObject(wrappedValue: SingleTripViewModel(selection: selection))
+        _model = StateObject(wrappedValue: SingleTripViewModel(selection: selection, followsPhysicalVehicle: followsPhysicalVehicle))
     }
 
     var body: some View {
@@ -41,12 +41,19 @@ struct SingleTripScreen: View {
             }
             .task {
                 model.start()
+                updateMapContext()
             }
             .onDisappear {
                 viewObject.clearSelectedTransitContext(id: mapContextID)
                 model.stop()
             }
             .catenaryOnChange(of: model.tripData) { _, _ in
+                updateMapContext()
+            }
+            .catenaryOnChange(of: model.trackedVehicle) { _, _ in
+                updateVehicleMapContext()
+            }
+            .catenaryOnChange(of: model.stopTimes) { _, _ in
                 updateMapContext()
             }
             .catenaryOnChange(of: model.currentAtStopIndex) { _, _ in
@@ -58,16 +65,43 @@ struct SingleTripScreen: View {
         }
     }
 
+    private func updateVehicleMapContext() {
+        if var context = viewObject.selectedTransitContext, context.id == mapContextID {
+            context.vehicle = model.trackedVehicle?.coordinate
+            viewObject.setSelectedTransitContext(context)
+        } else {
+            updateMapContext()
+        }
+    }
+
     private func updateMapContext() {
         guard let data = model.tripData else { return }
         let line = TransitPolylineDecoder.decode(data.shapePolyline)
-        let stops = model.stopTimes.compactMap { stop -> TransitMapStop? in
+        let candidates = model.stopTimes.compactMap { stop -> (state: SingleTripStopState, coordinate: TransitMapCoordinate)? in
             let coordinate = TransitMapCoordinate(latitude: stop.raw.latitude, longitude: stop.raw.longitude)
             guard coordinate.isValid else { return nil }
-            return TransitMapStop(id: stop.raw.stopID, name: stop.displayName, coordinate: coordinate)
+            return (stop, coordinate)
+        }
+        let ranks = ContextStopLabels.rank(candidates.map {
+            ContextStopLabelCandidate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude,
+                connectionScore: data.connections.score(stopIDs: [$0.state.raw.stopID],
+                    chateauID: selection.chateauID, routeID: data.routeID ?? selection.routeID))
+        }, routeType: data.routeType ?? selection.routeType)
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_GB_POSIX")
+        formatter.dateFormat = "HH:mm"
+        // Keep repeated visits to the same stop: a loop may have different
+        // arrival/departure times at its first and last visits.
+        let stops = candidates.enumerated().map { index, candidate in
+            let stop = candidate.state
+            return TransitMapStop(id: stop.raw.stopID, name: stop.displayName,
+                label: stop.contextMapLabel(tripTimezone: data.timezone, formatter: formatter),
+                coordinate: candidate.coordinate, labelRank: ranks[index])
         }
         viewObject.setSelectedTransitContext(SelectedTransitMapContext(
-            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops
+            id: mapContextID, colorHex: data.color ?? "808080", line: line, stops: stops,
+            vehicle: model.trackedVehicle?.coordinate
         ))
     }
 
@@ -287,7 +321,9 @@ struct SingleTripScreen: View {
     private func tripMetadata(_ data: SingleTripDataResponse) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let vehicle = nonEmpty(data.vehicle?.label)
+                if let vehicle = nonEmpty(model.trackedVehicle?.position.vehicle?.label)
+                    ?? nonEmpty(model.trackedVehicle?.position.vehicle?.id)
+                    ?? nonEmpty(data.vehicle?.label)
                     ?? nonEmpty(data.vehicle?.id)
                     ?? nonEmpty(selection.vehicleID) {
                     Button {
@@ -470,6 +506,8 @@ struct SingleTripScreen: View {
             return .railCategory
         case 0, 1, 5, 7, 12, 900:
             return .metroCategory
+        case let type? where (200...209).contains(type):
+            return .busCategory
         case 3, 11, 700:
             return .busCategory
         default:

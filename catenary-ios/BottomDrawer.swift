@@ -323,6 +323,10 @@ private struct CatenaryStackDestinationView: View {
             )
             .id(destination.id)
 
+        case let .vehicleSelected(chateauID, vehicleID, gtfsID):
+            PhysicalVehicleScreen(chateauID: chateauID, vehicleID: vehicleID, entityID: gtfsID)
+                .id(destination.id)
+
         case let .vehicleHistory(chateauID, vehicleID, routeID):
             VehicleHistoryScreen(
                 selection: VehicleHistorySelection(
@@ -355,6 +359,10 @@ private struct CatenaryStackDestinationView: View {
         case .settings:
             SettingsScreen()
 
+        case let .evacuation(details):
+            EvacuationDetailsScreen(details: details)
+                .id(destination.id)
+
         case let .osmItem(osmID, osmClass, osmType, name, latitude, longitude):
             OSMItemScreen(
                 osmID: osmID,
@@ -367,7 +375,7 @@ private struct CatenaryStackDestinationView: View {
             .id(destination.id)
 
         default:
-            // Vehicle selection and block screens remain placeholders.
+            // Block screens remain placeholders.
             ScrollView {
                 StackDestinationSummary(destination: destination)
                     .padding()
@@ -407,6 +415,7 @@ private struct StackDestinationSummary: View {
         case .nearbyDepartures: return L10n.string("Nearby departures")
         case .mapSelectionScreen: return L10n.string("Selection")
         case .tripPlanner: return L10n.string("Directions")
+        case .evacuation: return L10n.string("Evacuation")
         case .settings: return L10n.string("Settings")
         case .block: return L10n.string("Block")
         case .osmItem: return L10n.string("Map item")
@@ -445,6 +454,8 @@ private struct StackDestinationSummary: View {
                 ("Latitude", latitude.map { String($0) }), ("Longitude", longitude.map { String($0) }),
                 ("Time", time.map { String($0) })
             ])
+        case let .evacuation(details):
+            return [("Status", details.status), ("Source", details.source.name)]
         case .mapSelectionScreen, .settings, .tripPlanner:
             return []
         }
@@ -454,6 +465,73 @@ private struct StackDestinationSummary: View {
         rows.compactMap { label, value in
             guard let value, !value.isEmpty else { return nil }
             return (label, value)
+        }
+    }
+}
+
+@MainActor
+private struct PhysicalVehicleScreen: View {
+    let chateauID: String
+    let vehicleID: String?
+    let entityID: String
+
+    @EnvironmentObject private var viewObject: viewObject
+    @ObservedObject private var socket = RamondaWebSocket.shared
+    @State private var owner = UUID()
+    @State private var started = false
+
+    private var contextID: String { owner.uuidString }
+
+    var body: some View {
+        Group {
+            if started, let assignment = socket.physicalAssignment {
+                SingleTripScreen(selection: assignment, followsPhysicalVehicle: true)
+                    .id(assignment)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Vehicle")
+                            .font(.largeTitle.bold())
+                        Text(socket.physicalVehicle?.position.vehicle?.label ?? vehicleID ?? entityID)
+                            .font(.headline)
+                        if !started || socket.status == "connecting" {
+                            ProgressView()
+                        } else if socket.physicalVehicle == nil {
+                            Label("Live vehicle position unavailable", systemImage: "location.slash")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Label("No assigned trip", systemImage: "bus")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+            }
+        }
+        .task {
+            guard vehicleID != nil || entityID != chateauID else { started = true; return }
+            socket.subscribeVehicle(chateau: chateauID, vehicleID: vehicleID,
+                                    entityID: entityID == chateauID ? nil : entityID, owner: owner)
+            started = true
+            updateMap()
+        }
+        .onDisappear {
+            started = false
+            socket.unsubscribeVehicle(owner: owner)
+            viewObject.clearSelectedTransitContext(id: contextID)
+        }
+        .catenaryOnChange(of: socket.physicalVehicle) { _, _ in updateMap() }
+        .catenaryOnChange(of: socket.physicalAssignment) { _, _ in updateMap() }
+    }
+
+    private func updateMap() {
+        guard started else { return }
+        if socket.physicalAssignment != nil {
+            viewObject.clearSelectedTransitContext(id: contextID)
+        } else {
+            viewObject.setSelectedTransitContext(.init(id: contextID, colorHex: "808080",
+                line: [], stops: [], vehicle: socket.physicalVehicle?.coordinate))
         }
     }
 }

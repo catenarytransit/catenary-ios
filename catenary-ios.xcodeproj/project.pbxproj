@@ -11,9 +11,6 @@
 		F7186EED2EE4A8BF00723A13 /* MapLibreSwiftDSL in Frameworks */ = {isa = PBXBuildFile; productRef = F7186EEC2EE4A8BF00723A13 /* MapLibreSwiftDSL */; };
 		F7186EEF2EE4A8BF00723A13 /* MapLibreSwiftMacros in Frameworks */ = {isa = PBXBuildFile; productRef = F7186EEE2EE4A8BF00723A13 /* MapLibreSwiftMacros */; };
 		F7186EF12EE4A8BF00723A13 /* MapLibreSwiftUI in Frameworks */ = {isa = PBXBuildFile; productRef = F7186EF02EE4A8BF00723A13 /* MapLibreSwiftUI */; };
-		F79FE1A12ED395D6006FFFF5 /* MapLibreSwiftDSL in Frameworks */ = {isa = PBXBuildFile; productRef = F79FE1A02ED395D6006FFFF5 /* MapLibreSwiftDSL */; };
-		F79FE1A32ED395D6006FFFF5 /* MapLibreSwiftMacros in Frameworks */ = {isa = PBXBuildFile; productRef = F79FE1A22ED395D6006FFFF5 /* MapLibreSwiftMacros */; };
-		F79FE1A52ED395D6006FFFF5 /* MapLibreSwiftUI in Frameworks */ = {isa = PBXBuildFile; productRef = F79FE1A42ED395D6006FFFF5 /* MapLibreSwiftUI */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,10 +33,7 @@
 				A55A00012F00000100000001 /* SVGView in Frameworks */,
 				F7186EF12EE4A8BF00723A13 /* MapLibreSwiftUI in Frameworks */,
 				F7186EED2EE4A8BF00723A13 /* MapLibreSwiftDSL in Frameworks */,
-				F79FE1A52ED395D6006FFFF5 /* MapLibreSwiftUI in Frameworks */,
 				F7186EEF2EE4A8BF00723A13 /* MapLibreSwiftMacros in Frameworks */,
-				F79FE1A12ED395D6006FFFF5 /* MapLibreSwiftDSL in Frameworks */,
-				F79FE1A32ED395D6006FFFF5 /* MapLibreSwiftMacros in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -83,9 +77,6 @@
 			name = "catenary-ios";
 			packageProductDependencies = (
 				A55A00032F00000100000003 /* SVGView */,
-				F79FE1A02ED395D6006FFFF5 /* MapLibreSwiftDSL */,
-				F79FE1A22ED395D6006FFFF5 /* MapLibreSwiftMacros */,
-				F79FE1A42ED395D6006FFFF5 /* MapLibreSwiftUI */,
 				F7186EEC2EE4A8BF00723A13 /* MapLibreSwiftDSL */,
 				F7186EEE2EE4A8BF00723A13 /* MapLibreSwiftMacros */,
 				F7186EF02EE4A8BF00723A13 /* MapLibreSwiftUI */,
@@ -145,7 +136,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A55A00022F00000100000002 /* XCRemoteSwiftPackageReference "SVGView" */,
-				F7186EEB2EE4A8BF00723A13 /* XCRemoteSwiftPackageReference "swiftui-dsl" */,
+				F7186EEB2EE4A8BF00723A13 /* XCLocalSwiftPackageReference "Vendor/swiftui-dsl" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F71913C22EC82B7700AAA2A3 /* Products */;
@@ -311,7 +302,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = "catenary-ios/catenary-ios.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 67;
+				CURRENT_PROJECT_VERSION = 76;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 7LFT4CQ294;
 				ENABLE_PREVIEWS = YES;
@@ -330,7 +321,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = org.catenarymaps.maps;
 				PRODUCT_NAME = Catenary;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -347,7 +338,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = "catenary-ios/catenary-ios.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 67;
+				CURRENT_PROJECT_VERSION = 76;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 7LFT4CQ294;
 				ENABLE_PREVIEWS = YES;
@@ -366,7 +357,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = org.catenarymaps.maps;
 				PRODUCT_NAME = Catenary;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -398,6 +389,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		F7186EEB2EE4A8BF00723A13 /* XCLocalSwiftPackageReference "Vendor/swiftui-dsl" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Vendor/swiftui-dsl";
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		A55A00022F00000100000002 /* XCRemoteSwiftPackageReference "SVGView" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -405,14 +403,6 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 1.0.6;
-			};
-		};
-		F7186EEB2EE4A8BF00723A13 /* XCRemoteSwiftPackageReference "swiftui-dsl" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/snagglegrolop/swiftui-dsl";
-			requirement = {
-				branch = main;
-				kind = branch;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -425,29 +415,17 @@
 		};
 		F7186EEC2EE4A8BF00723A13 /* MapLibreSwiftDSL */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F7186EEB2EE4A8BF00723A13 /* XCRemoteSwiftPackageReference "swiftui-dsl" */;
+			package = F7186EEB2EE4A8BF00723A13 /* XCLocalSwiftPackageReference "Vendor/swiftui-dsl" */;
 			productName = MapLibreSwiftDSL;
 		};
 		F7186EEE2EE4A8BF00723A13 /* MapLibreSwiftMacros */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F7186EEB2EE4A8BF00723A13 /* XCRemoteSwiftPackageReference "swiftui-dsl" */;
+			package = F7186EEB2EE4A8BF00723A13 /* XCLocalSwiftPackageReference "Vendor/swiftui-dsl" */;
 			productName = MapLibreSwiftMacros;
 		};
 		F7186EF02EE4A8BF00723A13 /* MapLibreSwiftUI */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F7186EEB2EE4A8BF00723A13 /* XCRemoteSwiftPackageReference "swiftui-dsl" */;
-			productName = MapLibreSwiftUI;
-		};
-		F79FE1A02ED395D6006FFFF5 /* MapLibreSwiftDSL */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = MapLibreSwiftDSL;
-		};
-		F79FE1A22ED395D6006FFFF5 /* MapLibreSwiftMacros */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = MapLibreSwiftMacros;
-		};
-		F79FE1A42ED395D6006FFFF5 /* MapLibreSwiftUI */ = {
-			isa = XCSwiftPackageProductDependency;
+			package = F7186EEB2EE4A8BF00723A13 /* XCLocalSwiftPackageReference "Vendor/swiftui-dsl" */;
 			productName = MapLibreSwiftUI;
 		};
 /* End XCSwiftPackageProductDependency section */

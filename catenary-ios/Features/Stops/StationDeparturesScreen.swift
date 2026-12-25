@@ -9,7 +9,7 @@ struct StationDeparturesScreen: View {
     @State private var selectedDate: Date
     @State private var isNow: Bool
     @State private var now = Date()
-    @State private var activeMode: StopTransitMode?
+    @AppStorage(DepartureModePreferences.stationKey) private var preferredMode = ""
     @State private var selectedRoutes = Set<DepartureRouteFilterKey>()
     @State private var enabledTrainCategories = Set<String>()
     @State private var categoryChateauID: String?
@@ -61,7 +61,9 @@ struct StationDeparturesScreen: View {
                 }
 
                 if availableModes.count > 1 {
-                    StopModePicker(availableModes: availableModes, selection: $activeMode)
+                    StopModePicker(availableModes: availableModes, selection: activeMode) { mode in
+                        preferredMode = mode.rawValue
+                    }
                 }
 
                 if activeMode == .rail, !trainCategories.isEmpty {
@@ -95,7 +97,7 @@ struct StationDeparturesScreen: View {
             if await redirectGTFSStopToOSMStationIfNeeded() { return }
             guard !Task.isCancelled else { return }
             await model.reset(source: source, anchor: referenceDate)
-            synchronizeFilters()
+            synchronizeTrainCategories()
             updateMapContext()
             recordStationVisit()
 #if DEBUG || SCREENSHOT_AUTOMATION
@@ -118,7 +120,7 @@ struct StationDeparturesScreen: View {
             }
         }
         .catenaryOnChange(of: model.events) { _, _ in
-            synchronizeFilters()
+            synchronizeTrainCategories()
         }
         .catenaryOnChange(of: activeMode) { _, _ in
             selectedRoutes.removeAll()
@@ -363,6 +365,10 @@ struct StationDeparturesScreen: View {
         )
     }
 
+    private var activeMode: StopTransitMode? {
+        DepartureModePreferences.stationMode(preferred: preferredMode, available: availableModes)
+    }
+
     private var availableModes: [StopTransitMode] {
         let modes = Set(model.events.map { event in
             StopTransitMode.from(
@@ -446,8 +452,10 @@ struct StationDeparturesScreen: View {
         let badges = routeFilters
         let filterRoutes = routeFiltersEnabled
         return model.events.filter { event in
+            // A cancelled trip can be missing both its realtime and scheduled time entirely;
+            // defaulting that to 0 would always fail the cutoff check and hide it from the list.
             guard !event.isTerminalArrivalOnly,
-                  (event.effectiveTime ?? 0) >= cutoff else {
+                  (event.effectiveTime.map { $0 >= cutoff } ?? true) else {
                 return false
             }
 
@@ -477,9 +485,11 @@ struct StationDeparturesScreen: View {
     }
 
     private var daySections: [StopDaySection] {
+        // A trip with no effective time at all (e.g. a cancelled trip missing both realtime and
+        // scheduled times) should land in today's group, not under the 1970 epoch.
         let grouped = Dictionary(grouping: filteredEvents) { event in
             StopDateFormatting.day(
-                epochSeconds: event.effectiveTime ?? 0,
+                epochSeconds: event.effectiveTime ?? Int64(Date().timeIntervalSince1970),
                 timezoneID: event.timezone ?? timezoneID
             )
         }
@@ -556,13 +566,6 @@ struct StationDeparturesScreen: View {
         }
     }
 
-    private func synchronizeFilters() {
-        if activeMode == nil || !availableModes.contains(activeMode!) {
-            activeMode = availableModes.first
-        }
-        synchronizeTrainCategories()
-    }
-
     private func synchronizeTrainCategories() {
         let chateauID = model.primaryChateauID
         guard categoryChateauID != chateauID else { return }
@@ -574,7 +577,7 @@ struct StationDeparturesScreen: View {
         persistSelectedTime()
         Task {
             await model.reset(source: source, anchor: referenceDate)
-            synchronizeFilters()
+            synchronizeTrainCategories()
             updateMapContext()
         }
     }
@@ -657,7 +660,8 @@ struct StationDeparturesScreen: View {
 
 private struct StopModePicker: View {
     let availableModes: [StopTransitMode]
-    @Binding var selection: StopTransitMode?
+    let selection: StopTransitMode?
+    let onSelect: (StopTransitMode) -> Void
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -665,7 +669,7 @@ private struct StopModePicker: View {
                 ForEach(availableModes) { mode in
                     let isSelected = selection == mode
                     Button {
-                        selection = mode
+                        onSelect(mode)
                     } label: {
                         VStack(spacing: 4) {
                             Text(mode.title)

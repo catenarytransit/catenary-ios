@@ -7,10 +7,30 @@ import Foundation
 
 struct AllLayerSettings: Codable, Equatable {
     var bus: LayerCategorySettings = LayerCategorySettings()
+    /// Coach is off until the user opts in, including its vehicles, routes and stops.
+    var coach: LayerCategorySettings = LayerCategorySettings.coachDefault
     var localrail: LayerCategorySettings = LayerCategorySettings()
     var intercityrail: LayerCategorySettings = LayerCategorySettings(labelrealtimedots: LabelSettings(trip: true))
     var other: LayerCategorySettings = LayerCategorySettings()
     var more: MoreSettings = MoreSettings()
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case bus, coach, localrail, intercityrail, other, more
+    }
+
+    /// Settings saved before the coach layer existed have no `coach` key. Keep the
+    /// user's other choices instead of discarding everything and starting over.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bus = try container.decodeIfPresent(LayerCategorySettings.self, forKey: .bus) ?? bus
+        coach = try container.decodeIfPresent(LayerCategorySettings.self, forKey: .coach) ?? coach
+        localrail = try container.decodeIfPresent(LayerCategorySettings.self, forKey: .localrail) ?? localrail
+        intercityrail = try container.decodeIfPresent(LayerCategorySettings.self, forKey: .intercityrail) ?? intercityrail
+        other = try container.decodeIfPresent(LayerCategorySettings.self, forKey: .other) ?? other
+        more = try container.decodeIfPresent(MoreSettings.self, forKey: .more) ?? more
+    }
 
     subscript(index: Int) -> LayerCategorySettings? {
         switch index {
@@ -18,6 +38,7 @@ struct AllLayerSettings: Codable, Equatable {
         case 2: return localrail
         case 3: return bus
         case 4: return other
+        case 5: return coach
         default: return nil
         }
     }
@@ -27,6 +48,7 @@ struct AllLayerSettings: Codable, Equatable {
         case "Rail": return intercityrail
         case "Metro/Tram": return localrail
         case "Bus": return bus
+        case "Coach": return coach
         case "Other": return other
         default: return nil
         }
@@ -41,6 +63,15 @@ struct LayerCategorySettings: Codable, Equatable {
     var shapes: Bool = true
     var labelstops: Bool = true
     var labelrealtimedots: LabelSettings = LabelSettings()
+
+    /// Everything is off until opted in: live vehicles, routes, stops and their labels.
+    static let coachDefault = LayerCategorySettings(
+        visiblerealtimedots: false,
+        labelshapes: false,
+        stops: false,
+        shapes: false,
+        labelstops: false
+    )
 }
 
 struct LabelSettings: Codable, Equatable {

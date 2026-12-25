@@ -21,6 +21,7 @@ enum CatenaryStackItem: Hashable, Identifiable {
     case nearbyDepartures(chateauID: String, latitude: Double, longitude: Double)
     case mapSelectionScreen(options: [MapSelectionOption], lookup: RouteClickLookup? = nil)
     case tripPlanner
+    case evacuation(details: EvacuationDetails)
     case settings
     case block(chateauID: String, blockID: String, serviceDate: String)
     case osmItem(
@@ -55,9 +56,10 @@ enum CatenaryStackItem: Hashable, Identifiable {
         case let .nearbyDepartures(chateauID, latitude, longitude):
             return "nearby|\(chateauID)|\(latitude)|\(longitude)"
         case let .mapSelectionScreen(options, lookup):
-            let location = lookup.map { "|\($0.latitude)|\($0.longitude)|\($0.zoom)" } ?? ""
-            return "selection|" + options.map(\.id).joined(separator: ",") + location
+            let segmentIdentity = lookup.map { "|segments|\($0.identity)" } ?? ""
+            return "selection|" + options.map(\.id).joined(separator: ",") + segmentIdentity
         case .tripPlanner: return "trip-planner"
+        case let .evacuation(details): return "evacuation|" + details.identity
         case .settings:
             return "settings"
         case let .block(chateauID, blockID, serviceDate):
@@ -166,7 +168,7 @@ enum MapSelectionSelector: Hashable, Identifiable {
         case let .route(chateauID, routeID, _, _, _):
             return .route(chateauID: chateauID, routeID: routeID)
         case let .vehicle(chateauID, vehicleID, routeID, _, _, _, _, _, routeType, _, _, gtfsID, tripID, startTime, startDate):
-            if tripID != nil || routeID != nil {
+            if tripID?.isEmpty == false || (vehicleID == nil && gtfsID == chateauID && routeID != nil) {
                 return .singleTrip(
                     chateauID: chateauID,
                     tripID: tripID,
