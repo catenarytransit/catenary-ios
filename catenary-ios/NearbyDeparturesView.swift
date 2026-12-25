@@ -128,8 +128,35 @@ struct NearbyDeparturesView: View {
     @State private var selectedDate = Date()
     @State private var isNow = true
     @State private var sortMode: NearbySortMode = .distance
-    @State private var selectedModes = Set(TransitDisplayMode.allCases)
+    @AppStorage(DepartureModePreferences.nearbyKey) private var storedModeSelection = ""
     @State private var reloadNonce = 0
+
+    private var selectedModes: Set<TransitDisplayMode> {
+        DepartureModePreferences.nearbySelection(
+            stored: storedModeSelection, allModes: TransitDisplayMode.allCases
+        )
+    }
+
+    private var modeSelectionBinding: Binding<Set<TransitDisplayMode>> {
+        Binding(
+            get: { selectedModes },
+            set: { selection in
+                storedModeSelection = DepartureModePreferences.encodeNearbySelection(
+                    selection, allModes: TransitDisplayMode.allCases
+                )
+            }
+        )
+    }
+
+    private var hasActiveModeFilter: Bool {
+        selectedModes != Set(TransitDisplayMode.allCases)
+    }
+
+    private var modePickerModes: [TransitDisplayMode] {
+        DepartureModePreferences.nearbyPickerModes(
+            available: availableModes, selected: selectedModes, allModes: TransitDisplayMode.allCases
+        )
+    }
 
     init(
         locationManager: LocationManager,
@@ -187,12 +214,18 @@ struct NearbyDeparturesView: View {
                     Spacer()
                 }
 
-                if availableModes.count > 1 {
+                if !modePickerModes.isEmpty {
                     TransitModePicker(
-                        availableModes: availableModes,
-                        selectedModes: $selectedModes,
+                        availableModes: modePickerModes,
+                        selectedModes: modeSelectionBinding,
                         compact: true
                     )
+                }
+                if hasActiveModeFilter {
+                    Button("Reset route filters") {
+                        storedModeSelection = ""
+                    }
+                    .font(.caption)
                 }
 
                 if model.isLoading {
@@ -410,7 +443,8 @@ struct NearbyDeparturesView: View {
     }
 
     private func compactStationDepartures(for group: NearbyStationGroup) -> [NearbyStationDeparture] {
-        group.departures
+        let selectedModes = self.selectedModes
+        return group.departures
             .filter { departure in
                 guard departure.lastStop != true else { return false }
                 let routeType = model.response.routes[departure.chateauId]?[departure.routeId]?.routeType
@@ -420,6 +454,7 @@ struct NearbyDeparturesView: View {
     }
 
     private var compactRoutes: [NearbyRouteGroup] {
+        let selectedModes = self.selectedModes
         let routeLimit = max(7 - (compactStation == nil ? 0 : 1), 0)
         return Array(
             model.response.local
@@ -484,7 +519,7 @@ struct NearbyDeparturesView: View {
         let routeModes = model.response.local.map { TransitDisplayMode.from(routeType: $0.routeType) }
         let stationModes = model.response.longDistance.flatMap { group in
             group.departures.map { departure in
-                TransitDisplayMode.from(routeType: model.response.routes[departure.chateauId]?[departure.routeId]?.routeType)
+                TransitDisplayMode.from(routeType: model.response.routes[departure.chateauId]?[departure.routeId]?.routeType ?? 2)
             }
         }
         let set = Set(routeModes + stationModes)
@@ -497,6 +532,7 @@ struct NearbyDeparturesView: View {
     }
 
     private var listItems: [NearbyListItem] {
+        let selectedModes = self.selectedModes
         let routes = model.response.local.compactMap { group -> NearbyListItem? in
             guard selectedModes.contains(TransitDisplayMode.from(routeType: group.routeType)), !group.headsigns.isEmpty else { return nil }
             return .route(group, model.response.stops[group.chateauId] ?? [:])
