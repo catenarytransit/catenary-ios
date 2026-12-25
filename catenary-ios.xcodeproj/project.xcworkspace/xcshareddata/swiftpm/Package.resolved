@@ -1,13 +1,12 @@
 {
-  "originHash" : "480b922bc11a8fb3c4d08f591fe2ebe00de717a1e2a0f45d790ffd982d61d585",
   "pins" : [
     {
       "identity" : "maplibre-gl-native-distribution",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/maplibre/maplibre-gl-native-distribution.git",
       "state" : {
-        "revision" : "5ee345ca5d65238a6fce29bba87816204be7df20",
-        "version" : "6.28.0"
+        "revision" : "51a47dd173ffa4218826e1631b560bb1143f528a",
+        "version" : "7.1.0"
       }
     },
     {
@@ -38,15 +37,6 @@
       }
     },
     {
-      "identity" : "swiftui-dsl",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/snagglegrolop/swiftui-dsl",
-      "state" : {
-        "branch" : "main",
-        "revision" : "b4f853556b1e278b66a76d250621582f81bc0bfc"
-      }
-    },
-    {
       "identity" : "xctest-dynamic-overlay",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/xctest-dynamic-overlay",
@@ -56,5 +46,5 @@
       }
     }
   ],
-  "version" : 3
+  "version" : 2
 }
