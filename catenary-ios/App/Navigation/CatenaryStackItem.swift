@@ -56,8 +56,8 @@ enum CatenaryStackItem: Hashable, Identifiable {
         case let .nearbyDepartures(chateauID, latitude, longitude):
             return "nearby|\(chateauID)|\(latitude)|\(longitude)"
         case let .mapSelectionScreen(options, lookup):
-            let location = lookup.map { "|\($0.latitude)|\($0.longitude)|\($0.zoom)" } ?? ""
-            return "selection|" + options.map(\.id).joined(separator: ",") + location
+            let segmentIdentity = lookup.map { "|segments|\($0.identity)" } ?? ""
+            return "selection|" + options.map(\.id).joined(separator: ",") + segmentIdentity
         case .tripPlanner: return "trip-planner"
         case let .evacuation(details): return "evacuation|" + details.identity
         case .settings:

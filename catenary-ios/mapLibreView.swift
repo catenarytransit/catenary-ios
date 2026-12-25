@@ -479,15 +479,15 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         LayersPerCategory.Other.LabelStops + "_osm"
     ]
 
-    // Do not synchronously hit-test hundreds of bus and rail shape vectors at
-    // low zoom. Transit points have priority over POIs, POIs over route lines.
+    // Transit points have priority over POIs; query route lines only after POI handling.
     private let shapeLayerIDs: Set<String> = [
         LayersPerCategory.Bus.Shapes, LayersPerCategory.Bus.LabelShapes,
         LayersPerCategory.Coach.Shapes, LayersPerCategory.Coach.LabelShapes,
         LayersPerCategory.IntercityRail.Shapes, LayersPerCategory.IntercityRail.LabelShapes,
         LayersPerCategory.Metro.Shapes, LayersPerCategory.Metro.LabelShapes,
         LayersPerCategory.Tram.Shapes, LayersPerCategory.Tram.LabelShapes,
-        LayersPerCategory.Other.Shapes, LayersPerCategory.Other.LabelShapes
+        LayersPerCategory.Other.Shapes, LayersPerCategory.Other.LabelShapes,
+        LayersPerCategory.Other.FerryShapes
     ]
 
     // Actual style layer identifiers, not the OpenMapTiles source layer 'poi'.
@@ -541,7 +541,7 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
         )
 
         var seen = Set<String>()
-        let options = transitFeatures.compactMap { makeOption(from: $0) }
+        var options = transitFeatures.compactMap { makeOption(from: $0) }
             .filter { seen.insert($0.id).inserted }
 
         if options.isEmpty {
@@ -581,19 +581,19 @@ final class MapFeatureTapCoordinator: NSObject, ObservableObject, UIGestureRecog
             }
         }
 
-        // Route evaluation happens on Birch, not on the UI thread. This also
-        // means buses aren't queried at country-level zoom or while disabled.
-        let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
-        let candidate = RouteClickLookup(
-            latitude: coordinate.latitude, longitude: coordinate.longitude,
-            zoom: mapView.zoomLevel,
-            bus: layerSettings.bus.shapes || layerSettings.bus.labelshapes,
-            localRail: layerSettings.localrail.shapes || layerSettings.localrail.labelshapes,
-            intercityRail: layerSettings.intercityrail.shapes || layerSettings.intercityrail.labelshapes,
-            other: layerSettings.other.shapes || layerSettings.other.labelshapes,
-            coach: layerSettings.coach.shapes || layerSettings.coach.labelshapes
+        // MapLibre restricts these hits to the rendered lines and labels.
+        let shapes = mapView.visibleFeatures(
+            in: hitArea, inStyleLayersWithIdentifiers: shapeLayerIDs, predicate: nil
         )
-        let lookup: RouteClickLookup? = candidate.hasEligibleLayers ? candidate : nil
+        let hits = RouteClickAPI.renderedRoutes(shapes.map { $0.attributes })
+        for hit in hits.routes {
+            let option = MapSelectionOption(data: .route(
+                chateauID: hit.chateau, routeID: hit.routeID, colour: hit.color,
+                name: hit.name, routeType: hit.routeType
+            ))
+            if seen.insert(option.id).inserted { options.append(option) }
+        }
+        let lookup = hits.lookup
         guard !options.isEmpty || lookup != nil else { return }
 
         let destination: CatenaryStackItem
@@ -1589,7 +1589,9 @@ struct mapLibreView: View, Equatable {
         .symbolPlacement("line")
         .symbolSpacing(500)
         .text(expression: NSExpression(format: "route_label"))
-        .textFontNames(["Arimo-Bold"])
+        .textFontNames(expression: NSExpression(forMLNStepping: .zoomLevelVariable,
+            from: NSExpression(forConstantValue: ["Arimo-SemiBold"]),
+            stops: NSExpression(forConstantValue: [8: NSExpression(forConstantValue: ["Arimo-Bold"])])))
         .textFontSize(interpolatedBy: .zoomLevel,
                      curveType: .linear,
                      parameters: nil,
@@ -1599,7 +1601,7 @@ struct mapLibreView: View, Equatable {
         .textHaloColor(expression: lineColorExpression)
         .textHaloWidth(1)
         .textHaloBlur(1)
-        .minimumZoomLevel(5.5)
+        .minimumZoomLevel(6.5)
         .visible(viewobject.allLayerSettings.intercityrail.labelshapes)
         .predicate(NSPredicate(format: "route_type == 2"))
         
@@ -1639,10 +1641,10 @@ struct mapLibreView: View, Equatable {
         .textHaloBlur(1)
         .minimumZoomLevel(6)
         .visible(viewobject.allLayerSettings.localrail.labelshapes)
-        .predicate(NSPredicate(format: "(NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE)) AND (route_type == 1 OR route_type == 7 OR route_type == 12)"))
+        .predicate(NSPredicate(format: "route_type == 1 OR route_type == 7 OR route_type == 12"))
         
         ///TRAM: types 0 & 5, it seems
-        ///(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' OR stop_to_stop_generated == TRUE))
+        ///(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE))
         
         LineStyleLayer(
                      identifier: LayersPerCategory.Tram.Shapes,
@@ -1656,7 +1658,7 @@ struct mapLibreView: View, Equatable {
         .lineOpacity(1)
         .minimumZoomLevel(5)
         .visible(viewobject.allLayerSettings.localrail.shapes)
-        .predicate(NSPredicate(format: "(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' OR stop_to_stop_generated == TRUE))"))
+        .predicate(NSPredicate(format: "(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE))"))
         
         SymbolStyleLayer(
                      identifier: LayersPerCategory.Tram.LabelShapes,
@@ -1664,7 +1666,9 @@ struct mapLibreView: View, Equatable {
                      sourceLayerIdentifier: "data")
         .symbolPlacement("line")
         .text(expression: NSExpression(format: "route_label"))
-        .textFontNames(["Arimo-Medium"])
+        .textFontNames(expression: NSExpression(forMLNStepping: .zoomLevelVariable,
+            from: NSExpression(forConstantValue: ["Arimo-Regular"]),
+            stops: NSExpression(forConstantValue: [12: NSExpression(forConstantValue: ["Arimo-Medium"])])))
         .textFontSize(interpolatedBy: .zoomLevel,
                      curveType: .linear,
                      parameters: nil,
@@ -1674,9 +1678,9 @@ struct mapLibreView: View, Equatable {
         .textHaloColor(expression: lineColorExpression)
         .textHaloWidth(1)
         .textHaloBlur(1)
-        .minimumZoomLevel(6)
+        .minimumZoomLevel(7.5)
         .visible(viewobject.allLayerSettings.localrail.labelshapes)
-        .predicate(NSPredicate(format: "(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' OR stop_to_stop_generated == TRUE))"))
+        .predicate(NSPredicate(format: "(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE))"))
     }
     
     @MapViewContentBuilder
