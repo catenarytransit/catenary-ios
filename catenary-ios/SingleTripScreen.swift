@@ -78,7 +78,8 @@ struct SingleTripScreen: View {
         guard let data = model.tripData else { return }
         let line = TransitPolylineDecoder.decode(data.shapePolyline)
         let candidates = model.stopTimes.compactMap { stop -> (state: SingleTripStopState, coordinate: TransitMapCoordinate)? in
-            let coordinate = TransitMapCoordinate(latitude: stop.raw.latitude, longitude: stop.raw.longitude)
+            guard let lat = stop.raw.latitude, let lon = stop.raw.longitude else { return nil }
+            let coordinate = TransitMapCoordinate(latitude: lat, longitude: lon)
             guard coordinate.isValid else { return nil }
             return (stop, coordinate)
         }
@@ -147,7 +148,9 @@ struct SingleTripScreen: View {
                         color: data.color ?? "#808080",
                         textColor: data.textColor ?? "#000000",
                         routeType: data.routeType,
-                        agencyName: nil,
+                        agencyName: data.agencyName,
+                        agencyID: data.agencyID,
+                        routeID: data.routeID ?? selection.routeID,
                         shortName: data.routeShortName,
                         longName: data.routeLongName,
                         tripShortName: data.tripShortName,
@@ -748,7 +751,7 @@ private struct SingleTripTimelineMarker: View {
                 ?? neutralColor.opacity(isPast ? 0.5 : 1)
             let incomingColor = journeyPresentation.map { $0.incomingActive ? neutralColor : Color.secondary } ?? lineColor
             let outgoingColor = journeyPresentation.map { $0.outgoingActive ? neutralColor : Color.secondary } ?? lineColor
-            let pearlColor = journeyPresentation.map { $0.endpoint ? neutralColor : Color(uiColor: .systemBackground) }
+            let pearlColor = journeyPresentation.map { isCurrent && $0.active ? (isCancelled ? .red : routeColor) : ($0.endpoint ? neutralColor : Color(uiColor: .systemBackground)) }
                 ?? (isCurrent ? routeColor : Color(uiColor: .systemBackground))
 
             ZStack(alignment: .topLeading) {
@@ -777,8 +780,8 @@ private struct SingleTripTimelineMarker: View {
                         )
 
                         Circle()
-                            .fill(outgoingColor)
-                            .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                            .fill(isCancelled ? Color.red : routeColor)
+                            .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
                             .frame(width: movingDotDiameter, height: movingDotDiameter)
                             .offset(
                                 x: centerX - movingDotDiameter / 2,

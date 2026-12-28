@@ -21,6 +21,7 @@ final class SingleTripViewModel: ObservableObject {
     private let followsPhysicalVehicle: Bool
     private var cancellables = Set<AnyCancellable>()
     private var clockTask: Task<Void, Never>?
+    private var initialTimeout: Task<Void, Never>?
     private let subscriptionOwner = UUID()
     @Published private(set) var trackedVehicle: RamondaTrackedVehicle?
     private var hasStarted = false
@@ -62,6 +63,13 @@ final class SingleTripViewModel: ObservableObject {
             vehicleData = trackedVehicle?.metadata
         }
         startClock()
+        initialTimeout?.cancel()
+        initialTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self, self.hasStarted, self.tripData == nil else { return }
+            self.isLoading = false
+            self.errorMessage = L10n.string("Trip details did not arrive. Please try again.")
+        }
     }
 
     func retry() {
@@ -76,6 +84,8 @@ final class SingleTripViewModel: ObservableObject {
     func stop() {
         guard hasStarted else { return }
         hasStarted = false
+        initialTimeout?.cancel()
+        initialTimeout = nil
         clockTask?.cancel()
         clockTask = nil
         socket.unsubscribeTrip(owner: subscriptionOwner)
@@ -135,7 +145,9 @@ final class SingleTripViewModel: ObservableObject {
     }
 
     private func handleInitialTrip(_ data: SingleTripDataResponse) {
-        guard data.tripID == selection.tripID else { return }
+        guard data.tripID == nil || data.tripID == selection.tripID,
+              data.chateau == nil || data.chateau == selection.chateauID else { return }
+        initialTimeout?.cancel()
 
         tripData = data
         stopTimes = data.stopTimes.map(makeStopState)
@@ -145,7 +157,7 @@ final class SingleTripViewModel: ObservableObject {
     }
 
     private func handleRealtimeUpdate(_ update: SingleTripRealtimeUpdate) {
-        guard update.tripID == selection.tripID else { return }
+        guard update.tripID == nil || update.tripID == selection.tripID else { return }
         if let chateau = update.chateau, chateau != selection.chateauID { return }
 
         let refreshByKey = Dictionary(

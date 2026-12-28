@@ -12,6 +12,8 @@ struct RouteHeading<Controls: View>: View {
     let textColor: String
     let routeType: Int?
     let agencyName: String?
+    let agencyID: String?
+    let routeID: String?
     let shortName: String?
     let longName: String?
     let description: String?
@@ -31,6 +33,8 @@ struct RouteHeading<Controls: View>: View {
         textColor: String,
         routeType: Int?,
         agencyName: String?,
+        agencyID: String? = nil,
+        routeID: String? = nil,
         shortName: String?,
         longName: String?,
         description: String? = nil,
@@ -46,6 +50,8 @@ struct RouteHeading<Controls: View>: View {
         self.textColor = textColor
         self.routeType = routeType
         self.agencyName = agencyName
+        self.agencyID = agencyID
+        self.routeID = routeID
         self.shortName = shortName
         self.longName = longName
         self.description = description
@@ -71,7 +77,7 @@ struct RouteHeading<Controls: View>: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
 
-                        if let agencyName = nonBlank(agencyName) {
+                        if let agencyName = isNationalRail ? NationalRailUtils.resolvedAgencyName(agencyID: railAgencyID, agencyName: agencyName) : nonBlank(agencyName) {
                             Text(agencyName)
                                 .font(.headline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,6 +123,9 @@ struct RouteHeading<Controls: View>: View {
 
     private var routeHeaderLabel: some View {
         HStack(alignment: .center, spacing: 8) {
+            if isNationalRail {
+                NationalRailAgencyLabel(agencyID: railAgencyID, agencyName: agencyName, showsName: false)
+            }
             if let iconKind {
                 routeIcon(iconKind)
             }
@@ -255,7 +264,7 @@ struct RouteHeading<Controls: View>: View {
 
         if !isDBFernverkehr,
            nonBlank(shortName) != nil,
-           (!isNationalRail || isLondonOverground || isElizabethLine),
+           (!isNationalRail || railShowsRouteName),
            chateauID != "metrolinktrains" {
             return .generic(isSBahn: isSBahn)
         }
@@ -269,7 +278,7 @@ struct RouteHeading<Controls: View>: View {
 
         if iconKind == nil,
            (nonBlank(shortName) != nil || isDBFernverkehr),
-           (!isNationalRail || isLondonOverground || isElizabethLine) {
+           (!isNationalRail || railShowsRouteName) {
             let value = isDBFernverkehr ? (dbDisplayName ?? "") : cleanedShortName
             result = Text("\(result)\(Text(value).bold())")
             hasText = true
@@ -286,7 +295,8 @@ struct RouteHeading<Controls: View>: View {
             hasText = true
         }
 
-        if let tripShortName = nonBlank(tripShortName), !isDBFernverkehr {
+        if let tripShortName = nonBlank(tripShortName), !isDBFernverkehr,
+           !isNationalRail || NationalRailUtils.showsTrainNumber(agencyID: railAgencyID, agencyName: agencyName) {
             if hasText {
                 result = Text("\(result) ")
             }
@@ -304,8 +314,7 @@ struct RouteHeading<Controls: View>: View {
             return true
         }
 
-        let containsTo = value.range(of: " to ", options: [.caseInsensitive]) != nil
-        return !containsTo || isLondonOverground || isElizabethLine
+        return railShowsRouteName
     }
 
     private var cleanedShortName: String {
@@ -331,6 +340,14 @@ struct RouteHeading<Controls: View>: View {
 
     private var isNationalRail: Bool {
         chateauID == "nationalrailuk"
+    }
+
+    private var railAgencyID: String? {
+        NationalRailUtils.routingAgencyID(agencyID: agencyID, routeID: routeID ?? shortName)
+    }
+
+    private var railShowsRouteName: Bool {
+        NationalRailUtils.showsRouteName(agencyID: railAgencyID, agencyName: agencyName)
     }
 
     private var isLondonOverground: Bool {
@@ -385,6 +402,8 @@ extension RouteHeading where Controls == EmptyView {
         textColor: String,
         routeType: Int?,
         agencyName: String?,
+        agencyID: String? = nil,
+        routeID: String? = nil,
         shortName: String?,
         longName: String?,
         description: String? = nil,
@@ -400,6 +419,8 @@ extension RouteHeading where Controls == EmptyView {
             textColor: textColor,
             routeType: routeType,
             agencyName: agencyName,
+            agencyID: agencyID,
+            routeID: routeID,
             shortName: shortName,
             longName: longName,
             description: description,

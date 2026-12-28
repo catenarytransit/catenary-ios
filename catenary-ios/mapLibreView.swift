@@ -1399,7 +1399,7 @@ struct mapLibreView: View, Equatable {
         .predicate(labelPredicate)
         .minimumZoomLevel(Float(minimumLabelZoom))
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.intercityrail.labelstops)
+        .visible(viewobject.allLayerSettings.intercityrail.stopLabelsVisible)
     }
     
     
@@ -1445,7 +1445,7 @@ struct mapLibreView: View, Equatable {
                          curveType: .linear,
                          parameters: nil,
                          stops: coachOpacityStops)
-            .minimumZoomLevel(5)
+            .minimumZoomLevel(Float(viewobject.allLayerSettings.coach.effectiveRoutesMinZoom("coach")))
             .visible(viewobject.allLayerSettings.coach.shapes)
 
             LineStyleLayer(
@@ -1461,7 +1461,7 @@ struct mapLibreView: View, Equatable {
                          curveType: .linear,
                          parameters: nil,
                          stops: opacityStops)
-            .minimumZoomLevel(8)
+            .minimumZoomLevel(Float(viewobject.allLayerSettings.bus.effectiveRoutesMinZoom("bus")))
             .visible(viewobject.allLayerSettings.bus.shapes)
         
             // BUS SYMBOL LAYER
@@ -1485,8 +1485,8 @@ struct mapLibreView: View, Equatable {
                          curveType: .linear,
                          parameters: nil,
                          stops: NSExpression(forConstantValue: [11: 7, 13: 9]))
-            .minimumZoomLevel(11)
-            .visible(viewobject.allLayerSettings.bus.labelshapes)
+            .minimumZoomLevel(Float(viewobject.allLayerSettings.bus.effectiveBusLabelsMinZoom))
+            .visible(viewobject.allLayerSettings.bus.routeLabelsVisible)
         
         //COACH
 
@@ -1507,8 +1507,8 @@ struct mapLibreView: View, Equatable {
                          curveType: .linear,
                          parameters: nil,
                          stops: NSExpression(forConstantValue: [7: 6, 11: 8, 13: 10]))
-            .minimumZoomLevel(7)
-            .visible(viewobject.allLayerSettings.coach.labelshapes)
+            .minimumZoomLevel(Float(viewobject.allLayerSettings.coach.effectiveRoutesMinZoom("coach")))
+            .visible(viewobject.allLayerSettings.coach.routeLabelsVisible)
 
         //OTHER
         
@@ -1527,7 +1527,7 @@ struct mapLibreView: View, Equatable {
             trueExpression: NSExpression(forConstantValue: 0.2),
             falseExpression: NSExpression(forConstantValue: 1.0)
         ))
-        .minimumZoomLevel(1)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.other.effectiveRoutesMinZoom("other")))
         .visible(viewobject.allLayerSettings.other.shapes)
         .predicate(NSPredicate(format: "NOT ((chateau == %@) AND (stop_to_stop_generated == %@)) AND route_type != 4", "schweiz", NSNumber(value: true)))
         
@@ -1544,7 +1544,7 @@ struct mapLibreView: View, Equatable {
                      curveType: .linear,
                      parameters: nil,
                      stops: NSExpression(forConstantValue: [6: 0.6, 7: 0.7]))
-        .minimumZoomLevel(3.5)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.other.effectiveRoutesMinZoom("other")))
         .visible(viewobject.allLayerSettings.other.shapes)
         .predicate(NSPredicate(format: "route_type == 4"))
         .lineDashPattern([1,2])
@@ -1565,8 +1565,8 @@ struct mapLibreView: View, Equatable {
         .textHaloColor(expression: lineColorExpression)
         .textHaloWidth(2)
         .textHaloBlur(1)
-        .minimumZoomLevel(3)
-        .visible(viewobject.allLayerSettings.other.labelshapes)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.other.effectiveRoutesMinZoom("other")))
+        .visible(viewobject.allLayerSettings.other.routeLabelsVisible)
         .predicate(NSPredicate(format: "NOT (chateau == %@ AND stop_to_stop_generated == YES)", "schweiz"))
         
         //INTERCITY RAIL
@@ -1578,7 +1578,7 @@ struct mapLibreView: View, Equatable {
         .lineColor(expression: lineColorExpression)
         .lineWidth(interpolatedBy: .zoomLevel, curveType: .linear, parameters: nil, stops: NSExpression(forConstantValue: [3: 0.1, 5: 0.2, 7: 0.6, 9: 0.7, 11: 2.0, 12: 2.3]))
         .lineOpacity(expression: NSExpression(forMLNConditional: NSPredicate(format: "stop_to_stop_generated == YES"), trueExpression: NSExpression(forConstantValue: 0.2), falseExpression: NSExpression(forConstantValue: 0.9)))
-        .minimumZoomLevel(3)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.intercityrail.effectiveRoutesMinZoom("intercityrail")))
         .visible(viewobject.allLayerSettings.intercityrail.shapes)
         .predicate(NSPredicate(format: "route_type == 2"))
         
@@ -1601,8 +1601,8 @@ struct mapLibreView: View, Equatable {
         .textHaloColor(expression: lineColorExpression)
         .textHaloWidth(1)
         .textHaloBlur(1)
-        .minimumZoomLevel(6.5)
-        .visible(viewobject.allLayerSettings.intercityrail.labelshapes)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.intercityrail.effectiveRoutesMinZoom("intercityrail")))
+        .visible(viewobject.allLayerSettings.intercityrail.routeLabelsVisible)
         .predicate(NSPredicate(format: "route_type == 2"))
         
         /// METRO
@@ -1617,7 +1617,7 @@ struct mapLibreView: View, Equatable {
                      parameters: nil,
                      stops: NSExpression(forConstantValue: [5: 0.2, 6: 0.4, 7: 0.5, 9: 1.0, 11: 1.5, 12: 2.2]))
         .lineOpacity(1)
-        .minimumZoomLevel(5)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.localrail.effectiveRoutesMinZoom("localrail")))
         .visible(viewobject.allLayerSettings.localrail.shapes)
         .predicate(NSPredicate(format: "(NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE)) AND (route_type == 1 OR route_type == 7 OR route_type == 12)"))
         
@@ -1639,8 +1639,8 @@ struct mapLibreView: View, Equatable {
         .textHaloColor(expression: lineColorExpression)
         .textHaloWidth(1)
         .textHaloBlur(1)
-        .minimumZoomLevel(6)
-        .visible(viewobject.allLayerSettings.localrail.labelshapes)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.localrail.effectiveRoutesMinZoom("localrail")))
+        .visible(viewobject.allLayerSettings.localrail.routeLabelsVisible)
         .predicate(NSPredicate(format: "route_type == 1 OR route_type == 7 OR route_type == 12"))
         
         ///TRAM: types 0 & 5, it seems
@@ -1656,7 +1656,7 @@ struct mapLibreView: View, Equatable {
                      parameters: nil,
                      stops: NSExpression(forConstantValue: [6: 0.3, 7: 0.4, 9: 0.9, 12: 2.0, 14: 2.5]))
         .lineOpacity(1)
-        .minimumZoomLevel(5)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.localrail.effectiveRoutesMinZoom("localrail")))
         .visible(viewobject.allLayerSettings.localrail.shapes)
         .predicate(NSPredicate(format: "(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE))"))
         
@@ -1678,8 +1678,8 @@ struct mapLibreView: View, Equatable {
         .textHaloColor(expression: lineColorExpression)
         .textHaloWidth(1)
         .textHaloBlur(1)
-        .minimumZoomLevel(7.5)
-        .visible(viewobject.allLayerSettings.localrail.labelshapes)
+        .minimumZoomLevel(Float(viewobject.allLayerSettings.localrail.effectiveRoutesMinZoom("localrail")))
+        .visible(viewobject.allLayerSettings.localrail.routeLabelsVisible)
         .predicate(NSPredicate(format: "(route_type == 0 OR route_type == 5) AND (NOT (chateau == 'nyct' AND stop_to_stop_generated == TRUE))"))
     }
     
@@ -1738,7 +1738,7 @@ struct mapLibreView: View, Equatable {
         .textHaloWidth(0.4)
         .minimumZoomLevel(14.7)
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.bus.labelstops)
+        .visible(viewobject.allLayerSettings.bus.stopLabelsVisible)
         
         //coach
 
@@ -1783,7 +1783,7 @@ struct mapLibreView: View, Equatable {
         .minimumZoomLevel(11)
         .textAnchor("left")
         .predicate(NSPredicate(format: "ANY route_types == 200 OR ANY children_route_types == 200"))
-        .visible(viewobject.allLayerSettings.coach.labelstops)
+        .visible(viewobject.allLayerSettings.coach.stopLabelsVisible)
 
         //othere
         
@@ -1830,7 +1830,7 @@ struct mapLibreView: View, Equatable {
         .textHaloWidth(1)
         .minimumZoomLevel(9)
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.other.labelstops)
+        .visible(viewobject.allLayerSettings.other.stopLabelsVisible)
         
         //intercity
         CircleStyleLayer(
@@ -1868,7 +1868,7 @@ struct mapLibreView: View, Equatable {
         .minimumZoomLevel(8)
         .predicate(NSPredicate(format: "ANY route_types == 2 AND osm_station_id == nil"))
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.intercityrail.labelstops)
+        .visible(viewobject.allLayerSettings.intercityrail.stopLabelsVisible)
         
         rankedIntercityStationLayers(rank: 6, minimumCircleZoom: 8, minimumLabelZoom: 10)
         rankedIntercityStationLayers(rank: 5, minimumCircleZoom: 7.5, minimumLabelZoom: 9.5)
@@ -1935,7 +1935,7 @@ struct mapLibreView: View, Equatable {
         .minimumZoomLevel(11)
         .predicate(isMetro)
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.localrail.labelstops)
+        .visible(viewobject.allLayerSettings.localrail.stopLabelsVisible)
        
         
         // Ranked OSM subway stations.
@@ -1995,7 +1995,7 @@ struct mapLibreView: View, Equatable {
         .minimumZoomLevel(13)
         .predicate(isOSMMetroLabel)
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.localrail.labelstops)
+        .visible(viewobject.allLayerSettings.localrail.stopLabelsVisible)
 //tram rail layer
         CircleStyleLayer(
             identifier: LayersPerCategory.Tram.Stops,
@@ -2054,7 +2054,7 @@ struct mapLibreView: View, Equatable {
         .minimumZoomLevel(12)
         .predicate(isTram)
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.localrail.labelstops)
+        .visible(viewobject.allLayerSettings.localrail.stopLabelsVisible)
         
         // Ranked OSM tram/light-rail stations.
         let isOSMTram = NSPredicate(format: "local_ref == nil AND parent_osm_id == nil AND (station_type == 'station' OR station_type == 'tram_stop' OR station_type == 'halt') AND number_of_associated_stops != 0 AND (mode_type == 'tram' OR mode_type == 'light_rail')")
@@ -2112,7 +2112,7 @@ struct mapLibreView: View, Equatable {
         .minimumZoomLevel(14)
         .predicate(isOSMTram)
         .textAnchor("left")
-        .visible(viewobject.allLayerSettings.localrail.labelstops)
+        .visible(viewobject.allLayerSettings.localrail.stopLabelsVisible)
     }
     
     @MapViewContentBuilder

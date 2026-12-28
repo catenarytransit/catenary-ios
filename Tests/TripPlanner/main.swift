@@ -215,7 +215,7 @@ expect(selectedRange.stop(2) == JourneyStopPresentation(active: true, endpoint: 
 expect(selectedRange.stop(3) == JourneyStopPresentation(active: true, endpoint: false, incomingActive: true, outgoingActive: true), "Intermediate stop fully active")
 expect(selectedRange.stop(4) == JourneyStopPresentation(active: true, endpoint: true, incomingActive: true, outgoingActive: false), "Alighting pearl splits contrast")
 expect(!selectedRange.stop(5).active, "Later stops muted")
-for field in ["tripId", "tripStartDate", "chateau", "startTime"] {
+for field in ["tripId", "chateau"] {
     var missing = try JSONSerialization.jsonObject(with: Data(tripInfoFixture.utf8)) as! [String: Any]
     missing.removeValue(forKey: field)
     let leg = try JSONDecoder().decode(DirectionsLeg.self, from: JSONSerialization.data(withJSONObject: missing))
@@ -224,7 +224,7 @@ for field in ["tripId", "tripStartDate", "chateau", "startTime"] {
 var streetTrip = tripInfoLeg; streetTrip.mode = "WALK"
 expect(streetTrip.singleTripInfo == nil, "Street legs do not offer trip info")
 var badTimeTrip = tripInfoLeg; badTimeTrip.startTime = "invalid"
-expect(badTimeTrip.singleTripInfo == nil, "Invalid times do not offer trip info")
+expect(badTimeTrip.singleTripInfo != nil && badTimeTrip.singleTripInfo?.journeySegment == nil, "Invalid times disable highlighting, not navigation")
 let oldLeg = try JSONDecoder().decode(DirectionsLeg.self, from: Data(#"{"mode":"BUS"}"#.utf8))
 expect(oldLeg.singleTripInfo == nil, "Older saved journeys remain readable")
 print("Trip info metadata, overnight services, loop matching and segment presentation passed")
@@ -386,3 +386,54 @@ expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) ==
 timedState.realtimeArrivalTime = nil
 expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 01:00 Hub", "Scheduled departure fallback")
 print("Context stop connection decoding, ranking, termini, zoom thresholds and arrival labels passed")
+
+var dateFreeTrip = tripInfoLeg
+dateFreeTrip.tripStartDate = nil
+expect(dateFreeTrip.singleTripInfo != nil && dateFreeTrip.singleTripInfo?.startDate == nil, "Optional service date cannot gate trip info")
+let noCoordinates = try JSONDecoder().decode(SingleTripStopTime.self, from: Data(#"{"stop_id":"x","longitude":null}"#.utf8))
+expect(noCoordinates.latitude == nil && noCoordinates.longitude == nil, "Missing coordinates retain stop calls")
+var rail = tripInfoLeg
+rail.chateau = "nationalrailuk"
+rail.agencyId = "uk:gn"
+rail.tripShortName = "1A23"
+expect(rail.railOperatorName == "Great Northern" && rail.railLogo?.lastPathComponent == "GN-logo.svg", "Namespaced GN branding")
+expect(rail.displayTrainNumber == "1A23" && !rail.railShowsRouteName, "National Rail headcode plus operator")
+rail.agencyId = "EL"
+expect(rail.displayTrainNumber == nil && rail.railShowsRouteName && rail.railLogo?.lastPathComponent == "Elizabeth_line_roundel.png", "Elizabeth line suppresses headcodes and preserves name")
+expect(NationalRailUtils.agencyIconURL(agencyID: nil, agencyName: "First Greater Western", dark: true)?.lastPathComponent == "GreaterWesternRailwayBrighter.svg", "GWR dark logo and alias")
+var first = tripInfoLeg
+first.startTime = "2026-12-28T10:00:00Z"
+first.endTime = "2026-12-28T10:30:00Z"
+first.serviceDeparture = nil
+first.serviceArrival = nil
+first.from?.serviceDeparture = nil
+first.to?.serviceArrival = nil
+let midpoint = directionsDate("2026-12-28T10:15:00Z")!
+expect(first.transitProgress(at: midpoint) == 0.5, "Midpoint marker")
+expect(first.transitProgress(at: directionsDate(first.endTime)!) == nil, "Alighting removes marker")
+first.cancelled = true
+expect(first.transitProgress(at: midpoint) == nil, "Cancelled trip has no marker")
+first.cancelled = false
+var delayed = first
+delayed.serviceArrival = DirectionsEventTime(timetabledTime: first.endTime, estimatedTime: "2026-12-28T10:40:00Z")
+var egress = first
+egress.mode = "WALK"
+egress.startTime = first.endTime
+egress.endTime = "2026-12-28T10:35:00Z"
+let delayedJourney = DirectionsItinerary(startTime: first.startTime!, endTime: egress.endTime!, duration: nil, transfers: nil, legs: [delayed, egress], id: nil)
+expect(delayedJourney.estimatedJourneyEnd == directionsDate("2026-12-28T10:45:00Z"), "Delay propagates through egress")
+expect(!delayedJourney.journeyEnded(at: directionsDate("2026-12-28T10:42:00Z")!), "Delayed walk does not mark journey ended")
+var layer = LayerCategorySettings()
+expect(layer.effectiveRoutesMinZoom("bus") == 11 && layer.effectiveBusLabelsMinZoom == 13, "Bus defaults")
+layer.routesMinZoom = 6
+expect(layer.effectiveRoutesMinZoom("bus") == 8, "Backend bus tile floor")
+layer.routesMinZoom = 14.2
+expect(layer.effectiveBusLabelsMinZoom == 14, "Labels respect shape threshold")
+layer.shapes = false
+expect(!layer.routeLabelsVisible && layer.labelshapes, "Parent route toggle preserves preference")
+layer.stops = false
+expect(!layer.stopLabelsVisible && layer.labelstops, "Parent stop toggle preserves preference")
+let legacyLayerData = try JSONEncoder().encode(LayerCategorySettings())
+let legacyLayer = try JSONDecoder().decode(LayerCategorySettings.self, from: legacyLayerData)
+expect(legacyLayer.routesMinZoom == nil && legacyLayer.effectiveRoutesMinZoom("localrail") == 5, "Old settings preserve default")
+print("Compose parity contracts passed")

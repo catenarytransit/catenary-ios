@@ -8,6 +8,7 @@ struct SavedJourneysScreen: View {
     @ObservedObject var model: TripPlannerModel
     let onBack: () -> Void
     let onOpen: (TripPlannerModel.SavedDirectionsJourney) -> Void
+    let onShowMap: (TripPlannerModel.SavedDirectionsJourney) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -108,21 +109,27 @@ struct SavedJourneysScreen: View {
     }
 
     private func journeyRow(_ row: Row) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
         Button {
             onOpen(row.snapshot)
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(row.originName) → \(row.destinationName)")
-                    .font(.headline)
+                    .font(.body)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
-                JourneyPreview(itinerary: row.itinerary, compact: false)
+                JourneyPreview(itinerary: row.itinerary, compact: false, embedded: true, showEnded: true)
             }
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("trips.saved.\(row.id)")
+        Button { onShowMap(row.snapshot) } label: {
+            Label("Map", systemImage: "map").font(.subheadline)
+        }
+        .buttonStyle(.bordered)
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 model.removeSavedJourney(id: row.id)

@@ -8,7 +8,7 @@ private struct RamondaSubscribeTrip: Encodable, Equatable {
     let routeID: String?
     let startDate: String?
     let startTime: String?
-    let includeVehiclePositions = true
+    var includeVehiclePositions = true
     let vehicleID: String?
 
     var identity: RamondaTripIdentity {
@@ -261,7 +261,8 @@ final class RamondaWebSocket: NSObject, ObservableObject {
             switch decoded {
             case .initial(let identity, let trip):
                 guard tripRevision == tripGeneration, let activeSubscription,
-                      identity.map({ $0 == activeSubscription.identity }) ?? (trip.tripID == activeSubscription.tripID) else { return }
+                      identity.map({ $0 == activeSubscription.identity }) ?? (trip.tripID == activeSubscription.tripID),
+                      trip.chateau == nil || trip.chateau == activeSubscription.chateau else { return }
                 initialTrip = trip
                 errorMessage = nil
                 if let update = pendingTripUpdate {
@@ -294,6 +295,10 @@ final class RamondaWebSocket: NSObject, ObservableObject {
                     "ramonda.unknown_error",
                     defaultValue: "The live trip service returned an unknown error."
                 )
+            case .invalidInitial(let identity):
+                guard tripRevision == tripGeneration, let activeSubscription,
+                      identity == nil || identity == activeSubscription.identity, initialTrip == nil else { return }
+                errorMessage = L10n.string("Unable to read trip details")
             case .ignored:
                 break
             }
@@ -450,6 +455,7 @@ private enum RamondaMessage: Decodable {
     case update(RamondaTripIdentity?, SingleTripRealtimeUpdate)
     case vehicle(RamondaVehicleFrame)
     case error(RamondaTripIdentity?, String?)
+    case invalidInitial(RamondaTripIdentity?)
     case ignored
 
     private enum CodingKeys: String, CodingKey { case type, data, message, subscription }
@@ -458,7 +464,12 @@ private enum RamondaMessage: Decodable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(String.self, forKey: .type) {
         case "initial_trip":
-            self = .initial(try container.decodeIfPresent(RamondaTripIdentity.self, forKey: .subscription), try container.decode(SingleTripDataResponse.self, forKey: .data))
+            let identity = try container.decodeIfPresent(RamondaTripIdentity.self, forKey: .subscription)
+            if let trip = try? container.decode(SingleTripDataResponse.self, forKey: .data) {
+                self = .initial(identity, trip)
+            } else {
+                self = .invalidInitial(identity)
+            }
         case "update_trip":
             self = .update(try container.decodeIfPresent(RamondaTripIdentity.self, forKey: .subscription), try container.decode(SingleTripRealtimeUpdate.self, forKey: .data))
         case "initial_vehicle", "update_vehicle", "vehicle_trip_changed":
@@ -499,7 +510,7 @@ private struct RamondaTripParams: Decodable, Equatable {
     }
 }
 
-private struct RamondaTripIdentity: Decodable, Equatable {
+private struct RamondaTripIdentity: Decodable, Hashable {
     let chateau: String
     let tripID: String
     let routeID: String?
@@ -624,5 +635,85 @@ struct RamondaTrackedVehicle: Decodable, Equatable {
         return .init(chateauID: chateau, tripID: tripID, routeID: trip.routeID,
                      startTime: trip.startTime, startDate: trip.startDate?.replacingOccurrences(of: "-", with: ""),
                      vehicleID: position.vehicle?.id, routeType: position.routeType)
+    }
+}
+
+// A journey owns a separate connection with all of its distinct transit trips.
+// This never replaces the single-trip/physical-vehicle subscription.
+@MainActor
+final class JourneyLivePresentation: ObservableObject {
+    @Published private(set) var itinerary: DirectionsItinerary?
+    private var owner: String?
+    private var generation = UUID()
+
+    func visible(_ base: DirectionsItinerary) -> DirectionsItinerary {
+        owner == base.identity ? itinerary ?? base : base
+    }
+
+    func observe(_ base: DirectionsItinerary?) async {
+        let revision = UUID()
+        generation = revision
+        guard let base else { owner = nil; itinerary = nil; return }
+        if owner != base.identity { owner = base.identity; itinerary = base }
+        let subscriptions = base.legs.compactMap { leg -> RamondaSubscribeTrip? in
+            guard let trip = leg.singleTripInfo, let tripID = trip.tripID else { return nil }
+            return RamondaSubscribeTrip(chateau: trip.chateauID, tripID: tripID, routeID: trip.routeID,
+                startDate: trip.startDate, startTime: trip.startTime, includeVehiclePositions: false, vehicleID: nil)
+        }
+        let distinct = Dictionary(subscriptions.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+        guard !distinct.isEmpty, let url = URL(string: "wss://ramonda.catenarymaps.org/ws/"),
+              !base.journeyEnded(at: Date().addingTimeInterval(-3600)) else { return }
+        var initial: [RamondaTripIdentity: SingleTripDataResponse] = [:]
+        var updates: [RamondaTripIdentity: SingleTripRealtimeUpdate] = [:]
+        let decoder = RamondaMessageDecoder()
+        let encoder = JSONEncoder()
+
+        func resolve(_ identity: RamondaTripIdentity?, tripID: String?, chateau: String?) -> RamondaTripIdentity? {
+            if let identity { return distinct[identity] == nil ? nil : identity }
+            let matches = distinct.keys.filter { $0.tripID == tripID && (chateau == nil || $0.chateau == chateau) }
+            return matches.count == 1 ? matches.first : nil
+        }
+        while !Task.isCancelled, generation == revision {
+            let socket = URLSession.shared.webSocketTask(with: url)
+            socket.resume()
+            do {
+                try await withTaskCancellationHandler {
+                    for subscription in distinct.values {
+                        let data = try encoder.encode(subscription)
+                        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+                    }
+                    while !Task.isCancelled, generation == revision {
+                        let message = try await socket.receive()
+                        guard let frame = try? await decoder.decode(message), !Task.isCancelled, generation == revision else { continue }
+                        switch frame {
+                        case .initial(let identity, let trip):
+                            guard let key = resolve(identity, tripID: trip.tripID, chateau: trip.chateau) else { continue }
+                            initial[key] = trip
+                        case .update(let identity, let update):
+                            guard let key = resolve(identity, tripID: update.tripID, chateau: update.chateau) else { continue }
+                            updates[key] = update
+                        default: continue
+                        }
+                        var revised = base
+                        for index in revised.legs.indices {
+                            guard let trip = revised.legs[index].singleTripInfo, let tripID = trip.tripID else { continue }
+                            let key = RamondaTripIdentity(chateau: trip.chateauID, tripID: tripID, routeID: trip.routeID,
+                                startDate: trip.startDate, startTime: trip.startTime)
+                            guard let data = initial[key] else { continue }
+                            revised.legs[index] = revised.legs[index].applyingTripSnapshot(data, update: updates[key])
+                        }
+                        // Keep the original identity for navigation/saving; do not reset the UI on a live update.
+                        revised.id = base.identity
+                        if revised != itinerary { itinerary = revised }
+                    }
+                } onCancel: {
+                    socket.cancel(with: .normalClosure, reason: nil)
+                }
+            } catch {
+                // The last complete presentation remains available while reconnecting.
+            }
+            socket.cancel(with: .normalClosure, reason: nil)
+            if !Task.isCancelled { try? await Task.sleep(for: .seconds(5)) }
+        }
     }
 }

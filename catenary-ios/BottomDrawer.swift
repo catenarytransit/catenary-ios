@@ -70,9 +70,12 @@ struct BottomDrawer: View {
                 model: viewObject.tripPlanner,
                 onBack: { showsSavedJourneys = false },
                 onOpen: { saved in
-                    viewObject.tripPlanner.openSavedJourney(saved)
                     showsSavedJourneys = false
-                    viewObject.push(.tripPlanner)
+                    viewObject.openSavedJourney(saved)
+                },
+                onShowMap: { saved in
+                    showsSavedJourneys = false
+                    viewObject.openSavedJourney(saved, showMap: true)
                 }
             )
         }
@@ -355,6 +358,8 @@ private struct CatenaryStackDestinationView: View {
 
         case .tripPlanner:
             TripPlannerPresentation(model: viewObject.tripPlanner, locationManager: locationManager)
+        case .savedJourney:
+            TripPlannerPresentation(model: viewObject.savedJourneyPlanner, locationManager: locationManager)
 
         case .settings:
             SettingsScreen()
@@ -415,6 +420,7 @@ private struct StackDestinationSummary: View {
         case .nearbyDepartures: return L10n.string("Nearby departures")
         case .mapSelectionScreen: return L10n.string("Selection")
         case .tripPlanner: return L10n.string("Directions")
+        case .savedJourney: return L10n.string("Trips")
         case .evacuation: return L10n.string("Evacuation")
         case .settings: return L10n.string("Settings")
         case .block: return L10n.string("Block")
@@ -456,7 +462,7 @@ private struct StackDestinationSummary: View {
             ])
         case let .evacuation(details):
             return [("Status", details.status), ("Source", details.source.name)]
-        case .mapSelectionScreen, .settings, .tripPlanner:
+        case .mapSelectionScreen, .settings, .tripPlanner, .savedJourney:
             return []
         }
     }
