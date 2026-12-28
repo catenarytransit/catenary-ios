@@ -46,7 +46,10 @@ final class TripPlannerModel: ObservableObject {
     @Published var selected = 0 { didSet { publishMap(fit: true); saveSession() } }
     @Published var details = false { didSet { publishMap(fit: true); saveSession() } }
     @Published var showTransfers = false { didSet { publishMap(); saveSession() } }
-    @Published var mapMode = false
+    @Published var mapMode = false { didSet { if mapMode { publishMap(fit: true) } } }
+    let isSavedJourney: Bool
+    private weak var savedJourneyOwner: TripPlannerModel?
+    private var savedSubscription: AnyCancellable?
     @Published private(set) var loading = false
     @Published private(set) var searched = false
     @Published private(set) var error: String?
@@ -68,6 +71,14 @@ final class TripPlannerModel: ObservableObject {
     }
     func toggleSavedJourney() {
         guard let journey = chosen, !savingJourney else { return }
+        if let owner = savedJourneyOwner {
+            owner.toggleSavedJourney(journey, origin: origin, destination: destination)
+            return
+        }
+        toggleSavedJourney(journey, origin: origin, destination: destination)
+    }
+    private func toggleSavedJourney(_ journey: DirectionsItinerary, origin: DirectionsLocation?, destination: DirectionsLocation?) {
+        guard !savingJourney else { return }
         let saved = savedJourneys[journey.identity] != nil
         guard saved || journey.canBeSaved else { return }
         var updated = savedJourneys
@@ -78,8 +89,9 @@ final class TripPlannerModel: ObservableObject {
 
     /// Open a saved itinerary in PR #56's existing full-screen planner details.
     /// Reuse its actual v2 model, trip-info navigation and map representation.
-    func openSavedJourney(_ saved: SavedDirectionsJourney) {
+    func openSavedJourney(_ saved: SavedDirectionsJourney, showMap: Bool = false) {
         invalidate()
+        visible = true
         origin = saved.origin
         destination = saved.destination
         originText = saved.origin?.name ?? saved.itinerary.legs.first?.from?.name ?? "Origin"
@@ -90,7 +102,7 @@ final class TripPlannerModel: ObservableObject {
         details = true
         showTransfers = true
         searched = true
-        mapMode = false
+        mapMode = showMap
         editing = nil
         publishMap(fit: true)
         saveSession()
@@ -169,9 +181,15 @@ final class TripPlannerModel: ObservableObject {
         let legs = chosen?.legs ?? []
         return !legs.isEmpty && legs.allSatisfy(\.street)
     }
-    var usingMap: Bool { details && (mapMode || streetOnly) }
+    var usingMap: Bool { details && (mapMode || (streetOnly && !isSavedJourney)) }
 
-    init() {
+    init(savedJourneyOwner: TripPlannerModel? = nil) {
+        self.savedJourneyOwner = savedJourneyOwner
+        self.isSavedJourney = savedJourneyOwner != nil
+        if let owner = savedJourneyOwner {
+            savedSubscription = owner.$savedJourneys.sink { [weak self] in self?.savedJourneys = $0 }
+            return
+        }
         if let data = try? Data(contentsOf: Self.savedURL),
            let saved = try? JSONDecoder().decode([String: SavedDirectionsJourney].self, from: data) {
             savedJourneys = saved
@@ -196,7 +214,7 @@ final class TripPlannerModel: ObservableObject {
     /// Prepare a fresh planner without replacing an existing endpoint or session.
     func open(currentLocation: CLLocationCoordinate2D?) {
         visible = true
-        Task { await DirectionsSocketPool.shared.preconnect() }
+        if !isSavedJourney { Task { await DirectionsSocketPool.shared.preconnect() } }
         awaitingCurrentOrigin = origin == nil && destination == nil && originText.isEmpty && destinationText.isEmpty
         if let currentLocation { resolveCurrentOrigin(currentLocation) }
         publishMap(fit: true)
@@ -210,7 +228,7 @@ final class TripPlannerModel: ObservableObject {
         awaitingCurrentOrigin = false
         if loading, itineraries.isEmpty { searched = false }
         visible = false; cancelRequests()
-        Task { await DirectionsSocketPool.shared.close() }
+        if !isSavedJourney { Task { await DirectionsSocketPool.shared.close() } }
         editing = nil; mapPicking = nil; publishMap()
     }
     private func cancelRequests() {
@@ -222,7 +240,7 @@ final class TripPlannerModel: ObservableObject {
         baseQuery = nil; initialPage = nil; earlierPages = []; laterPages = []
         previousPageCursor = nil; nextPageCursor = nil
         itineraries = []; selected = 0; details = false; mapMode = false; showTransfers = false
-        store.write(nil)
+        if !isSavedJourney { store.write(nil) }
         publishMap()
     }
     /// Coordinate-based selections become an empty search when the field is focused again.
@@ -357,7 +375,7 @@ final class TripPlannerModel: ObservableObject {
     }
     /// Empty, invalidated and unfinished searches must never reopen an empty planner.
     private func saveSession() {
-        guard !loading, !earlierLoading, !laterLoading, searched, error == nil, !itineraries.isEmpty, let origin, let destination else { return }
+        guard !isSavedJourney, !loading, !earlierLoading, !laterLoading, searched, error == nil, !itineraries.isEmpty, let origin, let destination else { return }
         let session = Session(origin: origin, destination: destination, options: options, arriveBy: arriveBy,
             now: now, time: time, itineraries: itineraries, selected: selected, details: details, showTransfers: showTransfers,
             requestQuery: baseQuery, previousPageCursor: previousPageCursor, nextPageCursor: nextPageCursor)

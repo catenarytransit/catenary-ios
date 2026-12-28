@@ -193,6 +193,7 @@ struct RouteScreen: View {
                         textColor: route.textColor,
                         routeType: route.routeType,
                         agencyName: route.agencyName,
+                        routeID: routeID,
                         shortName: route.shortName,
                         longName: route.longName,
                         description: route.gtfsDescription,

@@ -23,8 +23,8 @@ struct SingleTripVehicle: Codable, Equatable {
 struct SingleTripStopTime: Codable, Equatable, Identifiable {
     let name: String?
     let stopID: String
-    let longitude: Double
-    let latitude: Double
+    let longitude: Double?
+    let latitude: Double?
     let timezone: String?
     let scheduledArrivalTimeUnixSeconds: Int64?
     let scheduledDepartureTimeUnixSeconds: Int64?
@@ -217,6 +217,9 @@ struct SingleTripDataResponse: Codable, Equatable {
     let color: String?
     let textColor: String?
     let routeID: String?
+    let agencyID: String?
+    let agencyName: String?
+    let chateau: String?
     let vehicle: SingleTripVehicle?
     let tripHeadsign: String?
     let tripShortName: String?
@@ -240,6 +243,9 @@ struct SingleTripDataResponse: Codable, Equatable {
         case color
         case textColor = "text_color"
         case routeID = "route_id"
+        case agencyID = "agency_id"
+        case agencyName = "agency_name"
+        case chateau
         case vehicle
         case tripHeadsign = "trip_headsign"
         case tripShortName = "trip_short_name"
@@ -264,6 +270,9 @@ struct SingleTripDataResponse: Codable, Equatable {
         color = try container.decodeIfPresent(String.self, forKey: .color)
         textColor = try container.decodeIfPresent(String.self, forKey: .textColor)
         routeID = try container.decodeIfPresent(String.self, forKey: .routeID)
+        agencyID = try container.decodeIfPresent(String.self, forKey: .agencyID)
+        agencyName = try container.decodeIfPresent(String.self, forKey: .agencyName)
+        chateau = try container.decodeIfPresent(String.self, forKey: .chateau)
         vehicle = try container.decodeIfPresent(SingleTripVehicle.self, forKey: .vehicle)
         tripHeadsign = try container.decodeIfPresent(String.self, forKey: .tripHeadsign)
         tripShortName = try container.decodeIfPresent(String.self, forKey: .tripShortName)
@@ -289,6 +298,9 @@ struct SingleTripDataResponse: Codable, Equatable {
         try container.encodeIfPresent(color, forKey: .color)
         try container.encodeIfPresent(textColor, forKey: .textColor)
         try container.encodeIfPresent(routeID, forKey: .routeID)
+        try container.encodeIfPresent(agencyID, forKey: .agencyID)
+        try container.encodeIfPresent(agencyName, forKey: .agencyName)
+        try container.encodeIfPresent(chateau, forKey: .chateau)
         try container.encodeIfPresent(vehicle, forKey: .vehicle)
         try container.encodeIfPresent(tripHeadsign, forKey: .tripHeadsign)
         try container.encodeIfPresent(tripShortName, forKey: .tripShortName)

@@ -84,7 +84,7 @@ func directionsTimelineMinimums(_ legs: [DirectionsLeg], minimum: Double = 48) -
     legs.indices.map { index in
         let transfer = index > 0 && index < legs.count - 1 && legs[index].mode.uppercased() == "WALK"
             && !legs[index - 1].street && !legs[index + 1].street
-        return transfer ? min(28, minimum) : minimum
+        return transfer ? min(28, minimum) : (legs[index].railLogo != nil ? max(minimum, 68) : minimum)
     }
 }
 
@@ -152,4 +152,51 @@ func directionsDayHeading(_ previous: String?, _ time: String, timezone: String?
     formatter.dateStyle = .full
     formatter.timeStyle = .none
     return formatter.string(from: date)
+}
+
+// Time estimates are based on live events when present. A delayed final transit
+// leg also shifts the expected end of the egress walk.
+extension DirectionsLeg {
+    var progressDeparture: Date? {
+        directionsDate(departureCurrentTime) ?? directionsDate(startTime) ?? directionsDate(departureEvent?.timetabledTime)
+    }
+    var progressArrival: Date? {
+        directionsDate(arrivalCurrentTime) ?? directionsDate(endTime) ?? directionsDate(arrivalEvent?.timetabledTime)
+    }
+    func transitProgress(at now: Date) -> Double? {
+        guard !street, cancelled != true, let departure = progressDeparture, let arrival = progressArrival,
+              arrival > departure, now >= departure, now < arrival else { return nil }
+        return now.timeIntervalSince(departure) / arrival.timeIntervalSince(departure)
+    }
+    var railAgencyID: String? { NationalRailUtils.routingAgencyID(agencyID: agencyId, routeID: routeId) }
+    var isNationalRail: Bool { !street && chateau == NationalRailUtils.chateauID }
+    var railShowsRouteName: Bool {
+        !isNationalRail || NationalRailUtils.showsRouteName(agencyID: railAgencyID, agencyName: agencyName)
+    }
+    var railOperatorName: String? {
+        NationalRailUtils.resolvedAgencyName(agencyID: railAgencyID, agencyName: agencyName)
+    }
+    var railLogo: URL? { isNationalRail ? NationalRailUtils.agencyIconURL(agencyID: railAgencyID, agencyName: agencyName) : nil }
+    var displayTrainNumber: String? {
+        guard !street, !isNationalRail || NationalRailUtils.showsTrainNumber(agencyID: railAgencyID, agencyName: agencyName),
+              let number = tripShortName?.trimmingCharacters(in: .whitespacesAndNewlines), !number.isEmpty else { return nil }
+        return number
+    }
+}
+extension DirectionsItinerary {
+    var estimatedJourneyEnd: Date? {
+        guard let itineraryEnd = directionsDate(endTime) else { return nil }
+        var end = max(itineraryEnd, legs.flatMap { [$0.progressArrival, $0.progressDeparture].compactMap { $0 } }.max() ?? itineraryEnd)
+        if let lastTransit = legs.lastIndex(where: { !$0.street }), lastTransit + 1 < legs.count,
+           let alighting = legs[lastTransit].progressArrival, let egressStart = legs[lastTransit + 1].progressDeparture,
+           alighting > egressStart {
+            let egressEnd = legs.last?.progressArrival ?? itineraryEnd
+            end = max(end, alighting.addingTimeInterval(max(0, egressEnd.timeIntervalSince(egressStart))))
+        }
+        return end
+    }
+    func journeyEnded(at date: Date) -> Bool { estimatedJourneyEnd.map { $0 < date } ?? false }
+    func firstTransitDeparted(at date: Date) -> Bool {
+        legs.first(where: { !$0.street })?.progressDeparture.map { $0 < date } ?? false
+    }
 }
