@@ -45,3 +45,30 @@ for a in names {
     }
 }
 print("Departure route grouping, selection, exclusions and ordering passed")
+
+enum TestMode: String, CaseIterable {
+    case rail, metro, bus, coach, other
+}
+let allModes = TestMode.allCases
+let stationPreference = TestMode.bus.rawValue
+expect(DepartureModePreferences.stationKey != DepartureModePreferences.nearbyKey, "Station and nearby preferences are independent")
+expect(DepartureModePreferences.stationMode(preferred: stationPreference, available: [.rail, .bus] as [TestMode]) == .bus, "Restore preferred tab")
+expect(DepartureModePreferences.stationMode(preferred: stationPreference, available: [.rail] as [TestMode]) == .rail, "Use available fallback without overwriting preference")
+expect(DepartureModePreferences.stationMode(preferred: stationPreference, available: [] as [TestMode]) == nil, "Empty loading result has no active tab")
+expect(DepartureModePreferences.stationMode(preferred: stationPreference, available: [.rail, .bus] as [TestMode]) == .bus, "Preferred tab returns after refresh")
+expect(DepartureModePreferences.stationMode(preferred: "unknown", available: [.rail, .bus] as [TestMode]) == .rail, "Unknown preference uses first available mode")
+
+let selection: Set<TestMode> = [.bus, .rail]
+let encoded = DepartureModePreferences.encodeNearbySelection(selection, allModes: allModes)
+expect(encoded == "bus,rail", "Stable raw-value encoding")
+expect(DepartureModePreferences.nearbySelection(stored: encoded, allModes: allModes) == selection, "Restore multiple nearby filters")
+expect(DepartureModePreferences.nearbySelection(stored: "rail,unknown", allModes: allModes) == [.rail], "Ignore obsolete modes")
+expect(DepartureModePreferences.nearbySelection(stored: "unknown", allModes: allModes) == Set(allModes), "Invalid saved filters show all")
+expect(DepartureModePreferences.nearbySelection(stored: "", allModes: allModes) == Set(allModes), "New install and reset show all")
+expect(DepartureModePreferences.encodeNearbySelection(Set(allModes), allModes: allModes) == "", "All modes selected is an unfiltered preference")
+expect(DepartureModePreferences.encodeNearbySelection([], allModes: allModes) == "", "Empty selection cannot strand the user")
+expect(DepartureModePreferences.nearbyPickerModes(available: [.metro], selected: selection, allModes: allModes) == allModes, "Active filters remain editable at single-mode locations")
+expect(DepartureModePreferences.nearbyPickerModes(available: [], selected: selection, allModes: allModes) == allModes, "Active filters remain editable without results")
+expect(DepartureModePreferences.nearbyPickerModes(available: [.bus], selected: Set(allModes), allModes: allModes).isEmpty, "Unfiltered single-mode location hides picker")
+expect(DepartureModePreferences.nearbyPickerModes(available: [.rail, .bus], selected: Set(allModes), allModes: allModes) == [.rail, .bus], "Unfiltered mixed-mode location shows available modes")
+print("Departure mode preference restoration, fallback and reset passed")

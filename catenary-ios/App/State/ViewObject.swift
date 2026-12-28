@@ -50,6 +50,8 @@ private let persistedMapCameraAtLaunch = MapCameraPersistence.load()
 
 class viewObject: ObservableObject {
     let tripPlanner = TripPlannerModel()
+    lazy var savedJourneyPlanner = TripPlannerModel(savedJourneyOwner: tripPlanner)
+    private var savedPlannerSubscription: AnyCancellable?
     @Published var plannerMapState = DirectionsMapState()
     var userCoordinate: CLLocationCoordinate2D?
     private var plannerSubscription: AnyCancellable?
@@ -150,7 +152,8 @@ class viewObject: ObservableObject {
 
     init() {
         plannerSubscription = tripPlanner.$mapState.sink { [weak self] state in
-            self?.plannerMapState = state
+            guard let self, !self.catenaryStack.contains(.savedJourney) else { return }
+            self.plannerMapState = state
         }
 
 #if DEBUG || SCREENSHOT_AUTOMATION
@@ -220,6 +223,21 @@ class viewObject: ObservableObject {
 
     var currentStackItem: CatenaryStackItem? { catenaryStack.last }
 
+    func openSavedJourney(_ saved: TripPlannerModel.SavedDirectionsJourney, showMap: Bool = false) {
+        savedPlannerSubscription = savedJourneyPlanner.$mapState.sink { [weak self] state in
+            self?.plannerMapState = state
+        }
+        savedJourneyPlanner.openSavedJourney(saved, showMap: showMap)
+        push(.savedJourney)
+        if showMap { presDetent = .height(350) }
+    }
+
+    private func closeSavedJourney() {
+        savedPlannerSubscription = nil
+        savedJourneyPlanner.leave()
+        plannerMapState = tripPlanner.mapState
+    }
+
     func push(_ item: CatenaryStackItem) {
         catenaryStack.append(item)
         presDetent = .large
@@ -265,12 +283,16 @@ class viewObject: ObservableObject {
 
     @discardableResult
     func pop() -> CatenaryStackItem? {
-        catenaryStack.popLast()
+        let item = catenaryStack.popLast()
+        if item == .savedJourney { closeSavedJourney() }
+        return item
     }
 
     func home() {
         selectedTransitContext = nil
+        let hadSavedJourney = catenaryStack.contains(.savedJourney)
         catenaryStack.removeAll()
+        if hadSavedJourney { closeSavedJourney() }
         selectedStopContext = nil
         presDetent = .height(350)
     }

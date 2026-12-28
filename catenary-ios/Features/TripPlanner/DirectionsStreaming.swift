@@ -187,7 +187,16 @@ enum DirectionsStreaming {
                     // the upgraded connection is live before sending the first
                     // route frame. The 45-second watchdog below covers this too.
                     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        // URLSessionWebSocketTask.sendPing has been observed invoking its
+                        // completion handler twice (e.g. once for a connection abort, again
+                        // during cleanup); guard so a duplicate call can't double-resume.
+                        let lock = NSLock()
+                        var didResume = false
                         task.sendPing { error in
+                            lock.lock()
+                            defer { lock.unlock() }
+                            guard !didResume else { return }
+                            didResume = true
                             if let error { continuation.resume(throwing: error) }
                             else { continuation.resume() }
                         }

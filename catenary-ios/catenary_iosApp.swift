@@ -303,19 +303,46 @@ extension View {
 struct layerTabView: View {
     @Environment(\.colorScheme) var colorScheme: ColorScheme
     @Binding var layerSettings: LayerCategorySettings
+    let category: String
+    @EnvironmentObject private var navigator: viewObject
+    @State private var editor: EditMenu?
+    private enum EditMenu: String, Identifiable {
+        case routes, stops
+        var id: String { rawValue }
+    }
+
+    private func editButton(_ menu: EditMenu) -> some View {
+        Button { editor = menu } label: {
+            Text("Edit").font(.caption2)
+                .padding(.horizontal, 12).padding(.vertical, 2)
+                .overlay(Capsule().strokeBorder(Color.secondary))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(menu == .routes ? Text("Edit route settings") : Text("Edit stop settings"))
+    }
+
+    private var zoomBinding: Binding<Double> {
+        Binding(get: { layerSettings.effectiveRoutesMinZoom(category) },
+                set: { layerSettings.routesMinZoom = $0 })
+    }
+
+    private func zoomText(_ key: String, _ zoom: Double) -> Text {
+        Text(verbatim: L10n.format(key, defaultValue: key, zoom))
+    }
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                layerSettingButton(specificLayerSetting: $layerSettings.shapes,
-                                   imageName: "routesicon", label: "Routes")
-                layerSettingButton(specificLayerSetting: $layerSettings.labelshapes,
-                                   imageName: "labelsicon", label: "Labels")
-                layerSettingButton(specificLayerSetting: $layerSettings.stops,
-                                   imageName: "stopsicon", label: "Stops")
-                layerSettingButton(specificLayerSetting: $layerSettings.labelstops,
-                                   imageName: "\(colorScheme == .dark ? "dark" : "light")-stop-name",
-                                   label: "Names")
+                VStack(spacing: 3) {
+                    layerSettingButton(specificLayerSetting: $layerSettings.shapes,
+                                       imageName: "routesicon", label: "Routes")
+                    editButton(.routes)
+                }
+                VStack(spacing: 3) {
+                    layerSettingButton(specificLayerSetting: $layerSettings.stops,
+                                       imageName: "stopsicon", label: "Stops")
+                    editButton(.stops)
+                }
                 layerSettingButton(specificLayerSetting: $layerSettings.visiblerealtimedots,
                                    imageName: "vehiclesicon", label: "Vehicles")
             }
@@ -387,6 +414,31 @@ struct layerTabView: View {
         }
         .padding(.top, 6)
         .frame(maxHeight: .infinity, alignment: .top)
+        .sheet(item: $editor) { menu in
+            NavigationStack {
+                Form {
+                    if menu == .routes {
+                        Toggle("Show route labels", isOn: $layerSettings.labelshapes)
+                        Section {
+                            zoomText("Route shapes min zoom: %.1f", layerSettings.effectiveRoutesMinZoom(category))
+                            Slider(value: zoomBinding, in: LayerCategorySettings.minimumRoutesZoom(category)...16, step: 0.5)
+                            zoomText("Current map zoom: %.1f", navigator.currZoom)
+                                .foregroundStyle(.secondary)
+                            Button("Reset") { layerSettings.routesMinZoom = nil }
+                        }
+                    } else {
+                        Toggle("Show stop names", isOn: $layerSettings.labelstops)
+                    }
+                }
+                .navigationTitle(menu == .routes ? Text("Edit route settings") : Text("Edit stop settings"))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Back to layers") { editor = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 }
 
@@ -415,16 +467,19 @@ struct LayerSelectorSheet: View {
     private var modernTabs: some View {
         TabView(selection: $tabPage) {
             Tab("Rail", systemImage: "tram.fill.tunnel", value: "Rail") {
-                layerTabView(layerSettings: $viewobject.allLayerSettings.intercityrail)
+                layerTabView(layerSettings: $viewobject.allLayerSettings.intercityrail, category: "intercityrail")
             }
             Tab("Metro/Tram", systemImage: "lightrail.fill", value: "Metro/Tram") {
-                layerTabView(layerSettings: $viewobject.allLayerSettings.localrail)
+                layerTabView(layerSettings: $viewobject.allLayerSettings.localrail, category: "localrail")
             }
             Tab("Bus", systemImage: "bus.fill", value: "Bus") {
-                layerTabView(layerSettings: $viewobject.allLayerSettings.bus)
+                layerTabView(layerSettings: $viewobject.allLayerSettings.bus, category: "bus")
+            }
+            Tab("Coach", systemImage: "bus.doubledecker.fill", value: "Coach") {
+                layerTabView(layerSettings: $viewobject.allLayerSettings.coach, category: "coach")
             }
             Tab("Other", systemImage: "ferry.fill", value: "Other") {
-                layerTabView(layerSettings: $viewobject.allLayerSettings.other)
+                layerTabView(layerSettings: $viewobject.allLayerSettings.other, category: "other")
             }
 //            Tab("More", systemImage: "ellipsis", value: "More") { }
         }
@@ -432,25 +487,31 @@ struct LayerSelectorSheet: View {
 
     private var legacyTabs: some View {
         TabView(selection: $tabPage) {
-            layerTabView(layerSettings: $viewobject.allLayerSettings.intercityrail)
+            layerTabView(layerSettings: $viewobject.allLayerSettings.intercityrail, category: "intercityrail")
                 .tabItem {
                     Label("Rail", systemImage: "tram.fill.tunnel")
                 }
                 .tag("Rail")
 
-            layerTabView(layerSettings: $viewobject.allLayerSettings.localrail)
+            layerTabView(layerSettings: $viewobject.allLayerSettings.localrail, category: "localrail")
                 .tabItem {
                     Label("Metro/Tram", systemImage: "lightrail.fill")
                 }
                 .tag("Metro/Tram")
 
-            layerTabView(layerSettings: $viewobject.allLayerSettings.bus)
+            layerTabView(layerSettings: $viewobject.allLayerSettings.bus, category: "bus")
                 .tabItem {
                     Label("Bus", systemImage: "bus.fill")
                 }
                 .tag("Bus")
 
-            layerTabView(layerSettings: $viewobject.allLayerSettings.other)
+            layerTabView(layerSettings: $viewobject.allLayerSettings.coach, category: "coach")
+                .tabItem {
+                    Label("Coach", systemImage: "bus.doubledecker.fill")
+                }
+                .tag("Coach")
+
+            layerTabView(layerSettings: $viewobject.allLayerSettings.other, category: "other")
                 .tabItem {
                     Label("Other", systemImage: "ferry.fill")
                 }

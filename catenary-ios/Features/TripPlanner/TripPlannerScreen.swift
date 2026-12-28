@@ -30,10 +30,10 @@ struct TripPlannerPresentation: View {
             if !model.mapState.visible { model.open(currentLocation: locationManager.lastKnownLocation) }
         }
         .onDisappear {
-            if navigator.currentStackItem != .tripPlanner { model.leave() }
+            if !navigator.catenaryStack.contains(model.isSavedJourney ? .savedJourney : .tripPlanner) { model.leave() }
         }
         .fullScreenCover(isPresented: Binding(
-            get: { fullscreen && navigator.currentStackItem == .tripPlanner },
+            get: { fullscreen && navigator.currentStackItem == (model.isSavedJourney ? .savedJourney : .tripPlanner) },
             set: { _ in } // Presentation is controlled by navigation and the map/list action.
         )) {
             TripPlannerScreen(model: model, locationManager: locationManager, fullscreen: true)
@@ -48,6 +48,7 @@ struct TripPlannerScreen: View {
     var fullscreen = false
     @EnvironmentObject private var navigator: viewObject
     @StateObject private var search = SearchViewModel()
+    @StateObject private var liveJourney = JourneyLivePresentation()
     @FocusState private var focused: Bool?
     @State private var showsOptions = false
     @ObservedObject private var tracking = ActiveJourneyStore.shared
@@ -90,7 +91,7 @@ struct TripPlannerScreen: View {
             } else if let editing = model.editing {
                 endpointSearch(editing)
             } else if model.details, let itinerary = model.chosen {
-                if model.usingMap { mapModeHeader(itinerary) } else { details(itinerary) }
+                if model.usingMap { mapModeHeader(liveJourney.visible(itinerary)) } else { details(liveJourney.visible(itinerary)) }
             } else {
                 results
             }
@@ -110,7 +111,7 @@ struct TripPlannerScreen: View {
             markScreenshotReady()
         }
         .onDisappear {
-            if navigator.currentStackItem != .tripPlanner { model.leave() }
+            if !navigator.catenaryStack.contains(model.isSavedJourney ? .savedJourney : .tripPlanner) { model.leave() }
             search.reset()
         }
         .catenaryOnChange(of: focused) { _, endpoint in
@@ -124,6 +125,9 @@ struct TripPlannerScreen: View {
         }
         .catenaryOnChange(of: model.usingMap) { _, usingMap in
             navigator.presDetent = .height(350)
+        }
+        .task(id: model.details ? model.chosen?.identity : nil) {
+            if !model.screenshotAutomation { await liveJourney.observe(model.details ? model.chosen : nil) }
         }
         .task(id: debounceKey) {
             guard model.canSearch, !model.searched else { return }
@@ -440,7 +444,7 @@ struct TripPlannerScreen: View {
                         Button {
                             model.selectJourney(itinerary)
                             navigator.presDetent = .height(350)
-                        } label: { JourneyPreview(itinerary: itinerary) }
+                        } label: { JourneyPreview(itinerary: itinerary, dimDepartedText: true) }
                         .buttonStyle(.plain)
                     }
                     .background(GeometryReader { geometry in
@@ -539,22 +543,24 @@ struct TripPlannerScreen: View {
     }
     private func journeySummary(_ itinerary: DirectionsItinerary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            summaryAction("Journeys", icon: "arrow.backward") { model.details = false }
+            summaryAction("Journeys", icon: "arrow.backward") {
+                if model.isSavedJourney { navigator.pop() } else { model.details = false }
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(model.originText) → \(model.destinationText)")
-                    .font(.headline).lineLimit(2).padding(.horizontal, 12).padding(.top, 12)
-                JourneyPreview(itinerary: itinerary, embedded: true)
-                Color.clear.frame(height: 12)
+                    .font(model.isSavedJourney ? .body : .headline).lineLimit(2).padding(.horizontal, 12).padding(.top, 12)
+                JourneyPreview(itinerary: itinerary, embedded: true, showEnded: true)
+                Color.clear.frame(height: 24)
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 12) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        let saved = model.savedJourneys[itinerary.identity] != nil
+                        let saved = model.savedJourneys[model.chosen?.identity ?? itinerary.identity] != nil
                         summaryAction(saved ? "Unsave journey" : "Save journey", icon: saved ? "star.fill" : "star",
                             enabled: !model.savingJourney && (saved || itinerary.canBeSaved)) { model.toggleSavedJourney() }
                     }
-                    if !model.streetOnly {
+                    if !model.streetOnly || model.isSavedJourney {
                         summaryAction(model.usingMap ? "List" : "Map", icon: model.usingMap ? "list.bullet" : "map") {
                             model.mapMode.toggle()
                         }
@@ -595,14 +601,17 @@ struct TripPlannerScreen: View {
             journeySummary(itinerary).padding(.horizontal, 20).padding(.top, 4)
             ScrollView {
                 let legs = itinerary.detailLegs
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                let ended = itinerary.journeyEnded(at: tick.date)
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    DirectionsJourneyEndpoint(name: model.originText, first: true)
+                    DirectionsJourneyEndpoint(name: model.originText, first: true, ended: ended)
                     ForEach(legs.indices, id: \.self) { index in
-                        DirectionsLegView(leg: legs[index])
+                        DirectionsLegView(leg: legs[index], ended: ended)
                     }
-                    DirectionsJourneyEndpoint(name: model.destinationText, first: false)
+                    DirectionsJourneyEndpoint(name: model.destinationText, first: false, ended: ended)
                 }.padding(12)
-            }.id(itinerary.identity)
+                }
+            }.id(model.chosen?.identity)
         }
     }
     private var optionsSheet: some View {
@@ -744,8 +753,14 @@ struct JourneyPreview: View {
     let itinerary: DirectionsItinerary
     var compact = false
     var embedded = false
+    var dimDepartedText = false
+    var showEnded = false
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
         let times = itinerary.previewTimeGroups
+        let ended = itinerary.journeyEnded(at: tick.date)
+        let legs = itinerary.previewLegs
+        let active = legs.firstIndex { $0.transitProgress(at: tick.date) != nil }
         VStack(spacing: compact ? 0 : 8) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 timeGroup(times.departure)
@@ -754,26 +769,30 @@ struct JourneyPreview: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 2)
                 timeGroup(times.arrival)
-            }.monospacedDigit()
+            }.monospacedDigit().opacity(ended || (dimDepartedText && itinerary.firstTransitDeparted(at: tick.date)) ? 0.7 : 1)
             if !compact {
                 GeometryReader { proxy in
-                    let legs = itinerary.previewLegs
                     let width = max(proxy.size.width, CGFloat(directionsTimelineMinimums(legs).reduce(0, +)))
                     let widths = directionsTimelineWidths(legs, width: Double(width))
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 0) {
                             ForEach(legs.indices, id: \.self) { index in
-                                DirectionsTimelineSegment(leg: legs[index], trailing: index == legs.count - 1 && index > 0)
+                                DirectionsTimelineSegment(leg: legs[index], trailing: index == legs.count - 1 && index > 0, progress: index == active ? legs[index].transitProgress(at: tick.date) : nil)
                                     .frame(width: CGFloat(widths[index]))
                             }
                         }
                     }
-                }.frame(height: 44).transition(.opacity)
+                }.frame(height: 50).transition(.opacity).opacity(ended ? 0.7 : 1)
+            }
+            if showEnded && ended {
+                Text("Journey ended").font(.subheadline).fontWeight(.regular)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(10)
         .background(embedded ? Color.clear : Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .animation(.easeInOut(duration: 0.22), value: compact)
+        }
     }
     private func timeGroup(_ markers: [DirectionsTimeMarker]) -> some View {
         HStack(spacing: 4) {
@@ -798,6 +817,7 @@ private struct DirectionsTimelineSegment: View {
     @Environment(\.colorScheme) private var colorScheme
     let leg: DirectionsLeg
     let trailing: Bool
+    let progress: Double?
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
@@ -817,6 +837,12 @@ private struct DirectionsTimelineSegment: View {
                         line.move(to: CGPoint(x: 0, y: size.height / 2))
                         line.addLine(to: CGPoint(x: size.width, y: size.height / 2))
                         context.stroke(line, with: .color(leg.railColor(for: colorScheme)), lineWidth: 2)
+                        if let progress {
+                            let x = 4 + CGFloat(progress) * max(0, size.width - 8)
+                            let dot = Path(ellipseIn: CGRect(x: x - 4, y: size.height / 2 - 4, width: 8, height: 8))
+                            context.fill(dot, with: .color(leg.railColor(for: colorScheme)))
+                            context.stroke(dot, with: .color(Color(uiColor: .systemBackground)), lineWidth: 1.5)
+                        }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if trailing && leg.street { LegModeIcon(leg: leg, preview: true) }
@@ -824,7 +850,7 @@ private struct DirectionsTimelineSegment: View {
             if leg.street {
                 Text("\(Int(ceil(leg.seconds / 60)))′")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-            } else { leg.routeBadge(compact: true) }
+            } else { leg.journeyBadge(compact: true) }
             Spacer(minLength: 0)
         }.padding(.trailing, 4).clipped().foregroundStyle(Color.primary)
     }
@@ -883,6 +909,7 @@ private struct DirectionsConnectionRow<Content: View>: View {
     var first = false
     var last = false
     var dotted = false
+    var ended = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -896,7 +923,7 @@ private struct DirectionsConnectionRow<Content: View>: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
-            .frame(width: 60, alignment: .trailing)
+            .frame(width: 60, alignment: .trailing).opacity(ended ? 0.7 : 1)
             Color.clear.frame(width: 20)
             content().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
             if let platform, !platform.isEmpty {
@@ -914,9 +941,9 @@ private struct DirectionsConnectionRow<Content: View>: View {
                 var path = Path()
                 path.move(to: CGPoint(x: x, y: first ? markerY : 0))
                 path.addLine(to: CGPoint(x: x, y: last ? markerY : size.height))
-                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, dash: dotted ? [2, 4] : []))
+                context.stroke(path, with: .color(color.opacity(ended ? 0.7 : 1)), style: StrokeStyle(lineWidth: 2, dash: dotted ? [2, 4] : []))
                 if pearl {
-                    context.fill(Path(ellipseIn: CGRect(x: x - 4, y: markerY - 4, width: 8, height: 8)), with: .color(color))
+                    context.fill(Path(ellipseIn: CGRect(x: x - 4, y: markerY - 4, width: 8, height: 8)), with: .color(color.opacity(ended ? 0.7 : 1)))
                 }
             }
         }
@@ -926,8 +953,9 @@ private struct DirectionsConnectionRow<Content: View>: View {
 private struct DirectionsJourneyEndpoint: View {
     let name: String
     let first: Bool
+    var ended = false
     var body: some View {
-        DirectionsConnectionRow(pearl: true, first: first, last: !first) {
+        DirectionsConnectionRow(pearl: true, first: first, last: !first, ended: ended) {
             Text(name).font(.body.bold())
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
@@ -937,6 +965,7 @@ private struct DirectionsJourneyEndpoint: View {
 
 private struct DirectionsLegView: View {
     let leg: DirectionsLeg
+    var ended = false
     @EnvironmentObject private var navigator: viewObject
     @State private var expanded = false
     @Environment(\.colorScheme) private var colorScheme
@@ -952,7 +981,7 @@ private struct DirectionsLegView: View {
     var body: some View {
         VStack(spacing: 0) {
             if leg.street {
-                DirectionsConnectionRow(color: rail, time: directionsDurationLabel(leg.seconds), dotted: true) {
+                DirectionsConnectionRow(color: rail, time: directionsDurationLabel(leg.seconds), dotted: true, ended: ended) {
                     HStack(spacing: 6) {
                         LegModeIcon(leg: leg)
                         Text(directionsDistance(leg).map { directionsFormattedDistance($0) } ?? "Distance unavailable")
@@ -962,22 +991,22 @@ private struct DirectionsLegView: View {
                 endpoint(leg.from, time: leg.departureCurrentTime, platform: leg.fromPlatform,
                     event: leg.departureEvent, first: true)
                 if leg.cancelled == true {
-                    DirectionsConnectionRow(color: rail) {
+                    DirectionsConnectionRow(color: rail, ended: ended) {
                         Label("Cancelled", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                     }
                 }
-                DirectionsConnectionRow(color: rail) {
+                DirectionsConnectionRow(color: rail, ended: ended) {
                     HStack(spacing: 6) {
                         LegModeIcon(leg: leg)
-                        leg.badge
-                        if let trip = leg.tripShortName, !trip.isEmpty { Text(trip).bold() }
+                        leg.journeyBadge(compact: false)
+                        if !leg.isNationalRail, let trip = leg.displayTrainNumber { Text(trip).bold() }
                     }
                 }
                 if let headsign = leg.headsign ?? leg.routeLongName, !headsign.isEmpty {
-                    DirectionsConnectionRow(color: rail) { Text(headsign).font(.subheadline) }
+                    DirectionsConnectionRow(color: rail, ended: ended) { Text(headsign).font(.subheadline) }
                 }
                 if let trip = leg.singleTripInfo {
-                    DirectionsConnectionRow(color: rail) {
+                    DirectionsConnectionRow(color: rail, ended: ended) {
                         Button {
                             navigator.push(.singleTrip(chateauID: trip.chateauID, tripID: trip.tripID,
                                 routeID: trip.routeID, startTime: trip.startTime, startDate: trip.startDate,
@@ -998,7 +1027,7 @@ private struct DirectionsLegView: View {
                     }
                 }
                 let stops = leg.intermediateStops ?? []
-                DirectionsConnectionRow(color: rail) {
+                DirectionsConnectionRow(color: rail, ended: ended) {
                     if stops.isEmpty {
                         Text("0 stops · \(directionsDurationLabel(leg.seconds))").font(.subheadline)
                     } else {
@@ -1019,7 +1048,7 @@ private struct DirectionsLegView: View {
                         DirectionsConnectionRow(color: rail,
                             time: directionsClock(event?.effectiveTime ?? stop.departure ?? stop.arrival ?? stop.scheduledDeparture ?? stop.scheduledArrival,
                                 timezone: stop.timezone ?? leg.from?.timezone),
-                            delaySeconds: event?.delaySeconds, pearl: true) {
+                            delaySeconds: event?.delaySeconds, pearl: true, ended: ended) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(stationName(stop.name)).font(.subheadline)
                                     .strikethrough(stop.notServicedStop == true)
@@ -1049,7 +1078,7 @@ private struct DirectionsLegView: View {
         DirectionsConnectionRow(color: rail, time: directionsClock(time, timezone: point?.timezone),
             delaySeconds: event?.delaySeconds,
             platform: point?.estimatedQuay ?? point?.plannedQuay ?? platform ?? point?.platformCode ?? point?.platform,
-            pearl: true, first: first, last: !first) {
+            pearl: true, first: first, last: !first, ended: ended) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(stationName(point?.name)).font(.body.weight(.medium))
                     .strikethrough(point?.notServicedStop == true)
@@ -1072,13 +1101,35 @@ extension DirectionsLeg {
         }
     }
     var badge: some View { routeBadge() }
+    @ViewBuilder func journeyBadge(compact: Bool) -> some View {
+        if isNationalRail {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 3) {
+                    if railLogo != nil {
+                        NationalRailAgencyLabel(agencyID: railAgencyID, agencyName: agencyName, compact: compact, showsName: false)
+                    }
+                    if let number = displayTrainNumber {
+                        Text(number).font(compact ? .caption2.bold() : .body.bold()).lineLimit(1)
+                    }
+                }
+                if railShowsRouteName {
+                    routeBadge(compact: compact)
+                } else if !compact || railLogo == nil {
+                    Text(railOperatorName ?? L10n.string("Rail"))
+                        .font(compact ? .caption2 : .subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }.accessibilityElement(children: .combine)
+        } else {
+            routeBadge(compact: compact)
+        }
+    }
     func routeBadge(compact: Bool = false) -> some View {
         func label(_ value: String?) -> String? {
-            guard let value else { return nil }
-            return compact ? value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return compact ? value
                 .replacingOccurrences(of: "(?i)(?:\\s+\\b(?:line|branch))+$", with: "", options: .regularExpression) : value
         }
-        return TransitRouteBadge(shortName: label(routeShortName ?? (routeLongName == nil ? routeId : nil)), longName: label(routeLongName),
+        return TransitRouteBadge(shortName: label(routeShortName) ?? (isNationalRail ? label(routeLongName) : nil) ?? (label(routeLongName) == nil ? label(routeId) : nil), longName: label(routeLongName),
             colorHex: routeColor, textColorHex: routeTextColor, chateauID: chateau, compact: compact)
     }
     func railColor(for scheme: ColorScheme) -> Color {
