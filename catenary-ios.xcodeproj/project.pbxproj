@@ -7,13 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A70000102F10000100000010 /* JourneyActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70000112F10000100000011 /* JourneyActivityAttributes.swift */; };
 		2D6E0C7E30BA15FD00C9C03B /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D6E0C7D30BA15FD00C9C03B /* WidgetKit.framework */; };
 		2D6E0C8030BA15FD00C9C03B /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D6E0C7F30BA15FD00C9C03B /* SwiftUI.framework */; };
 		2D6E0C9130BA15FE00C9C03B /* Catenary WidgetKitExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2D6E0C7B30BA15FD00C9C03B /* Catenary WidgetKitExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A55A00012F00000100000001 /* SVGView in Frameworks */ = {isa = PBXBuildFile; productRef = A55A00032F00000100000003 /* SVGView */; };
 		A70000012F10000100000001 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = A70000032F10000100000003 /* FirebaseCore */; };
 		A70000042F10000100000004 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = A70000052F10000100000005 /* FirebaseMessaging */; };
+		A70000102F10000100000010 /* catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70000112F10000100000011 /* catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift */; };
 		F7186EED2EE4A8BF00723A13 /* MapLibreSwiftDSL in Frameworks */ = {isa = PBXBuildFile; productRef = F7186EEC2EE4A8BF00723A13 /* MapLibreSwiftDSL */; };
 		F7186EEF2EE4A8BF00723A13 /* MapLibreSwiftMacros in Frameworks */ = {isa = PBXBuildFile; productRef = F7186EEE2EE4A8BF00723A13 /* MapLibreSwiftMacros */; };
 		F7186EF12EE4A8BF00723A13 /* MapLibreSwiftUI in Frameworks */ = {isa = PBXBuildFile; productRef = F7186EF02EE4A8BF00723A13 /* MapLibreSwiftUI */; };
@@ -44,10 +44,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		A70000112F10000100000011 /* JourneyActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift"; sourceTree = SOURCE_ROOT; };
 		2D6E0C7B30BA15FD00C9C03B /* Catenary WidgetKitExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Catenary WidgetKitExtension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		2D6E0C7D30BA15FD00C9C03B /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		2D6E0C7F30BA15FD00C9C03B /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		A70000112F10000100000011 /* catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift"; sourceTree = SOURCE_ROOT; };
 		F71913C12EC82B7700AAA2A3 /* Catenary.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Catenary.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -112,6 +112,14 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		2D7E892730E2ECF600C9E874 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				A70000112F10000100000011 /* catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		F71913B82EC82B7700AAA2A3 = {
 			isa = PBXGroup;
 			children = (
@@ -119,6 +127,7 @@
 				2D6E0C8130BA15FD00C9C03B /* Catenary WidgetKit */,
 				2D6E0C7C30BA15FD00C9C03B /* Frameworks */,
 				F71913C22EC82B7700AAA2A3 /* Products */,
+				2D7E892730E2ECF600C9E874 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -276,7 +285,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A70000102F10000100000010 /* JourneyActivityAttributes.swift in Sources */,
+				A70000102F10000100000010 /* catenary-ios/Features/TripPlanner/JourneyActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -513,7 +522,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.5.1;
+				MARKETING_VERSION = 1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = org.catenarymaps.maps;
 				PRODUCT_NAME = Catenary;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -550,7 +559,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.5.1;
+				MARKETING_VERSION = 1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = org.catenarymaps.maps;
 				PRODUCT_NAME = Catenary;
 				SWIFT_EMIT_LOC_STRINGS = YES;
