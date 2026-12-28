@@ -47,8 +47,9 @@ this repository. Those credentials remain in the backend or Firebase Console.
 - Active guidance survives navigation and process restarts via a local
   itinerary snapshot. The in-app bar is shown when the trip has begun, or
   within three hours of departure when the user is within 5 km of its origin.
-  Timing and progress are derived from itinerary times; no background GPS
-  entitlement is requested.
+  Timing and progress use Ramonda trip updates while the app can run. A fresh
+  nearby location fix or a conservative time fallback completes the journey;
+  no background GPS entitlement is requested.
 - Transport filtering is sent in the exact OJP-style
   `modeAndModeOfOperationFilter` request field. Filtering off omits the field,
   while a filter with nothing selected includes then excludes TRAIN.
@@ -56,11 +57,14 @@ this repository. Those credentials remain in the backend or Firebase Console.
 ## iOS background behavior
 
 Android's foreground-service notification has no direct iOS equivalent.
-The iOS in-app guidance and active-journey screen update while displayed,
-and FCM/APNs delivers server-driven alerts when backgrounded. A persistent
-Lock Screen progress interface requires a separately provisioned ActivityKit
-Live Activity and widget extension; this PR does **not** claim to provide
-continuous background progress updates.
+The iOS in-app guidance and independent active-journey screen update while the
+app can execute. The ActivityKit extension provides Lock Screen and Dynamic
+Island progress, restoration, and a link back to the active journey on iOS 16.4+.
+System-rendered countdowns continue while suspended. The current notifier
+protocol does not register ActivityKit push tokens or deliver remote Live
+Activity updates; continuous realtime stage changes while suspended require
+a separate backend implementation. FCM/APNs continues to deliver alert pushes.
+A background refresh task retries pending journey reconciliation opportunistically.
 
 iOS may defer or coalesce background remote notifications. Do not rely on
 silent pushes for immediate background processing; the backend is responsible
@@ -78,7 +82,9 @@ for timely alerts and subscription lifecycle.
    and background; verify no duplicated foreground banner and correct tap path.
 6. Verify Start/End state after relaunch and in list/map views, all trip-switch
    confirmations, and portrait/landscape/tablet bottom-bar positioning.
-7. Verify the eight modes, Coach as a separate checkbox, reset behavior,
+7. Verify the Live Activity on a physical device, including restart, completion,
+   and tap-through; verify the expected suspension behavior.
+8. Verify the eight modes, Coach as a separate checkbox, reset behavior,
    empty-filter encoding, and legacy sessions without filter fields.
 
 The GitHub CI checks and physical-device push/provisioning verification are

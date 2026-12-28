@@ -30,10 +30,10 @@ struct TripPlannerPresentation: View {
             if !model.mapState.visible { model.open(currentLocation: locationManager.lastKnownLocation) }
         }
         .onDisappear {
-            if !navigator.catenaryStack.contains(model.isSavedJourney ? .savedJourney : .tripPlanner) { model.leave() }
+            if !navigator.catenaryStack.contains(model.navigationDestination) { model.leave() }
         }
         .fullScreenCover(isPresented: Binding(
-            get: { fullscreen && navigator.currentStackItem == (model.isSavedJourney ? .savedJourney : .tripPlanner) },
+            get: { fullscreen && navigator.currentStackItem == model.navigationDestination },
             set: { _ in } // Presentation is controlled by navigation and the map/list action.
         )) {
             TripPlannerScreen(model: model, locationManager: locationManager, fullscreen: true)
@@ -91,7 +91,17 @@ struct TripPlannerScreen: View {
             } else if let editing = model.editing {
                 endpointSearch(editing)
             } else if model.details, let itinerary = model.chosen {
-                if model.usingMap { mapModeHeader(liveJourney.visible(itinerary)) } else { details(liveJourney.visible(itinerary)) }
+                if let transfer = model.transferFocus {
+                    HStack {
+                        Text(transfer.distanceMeters.map { JourneyL10n.format("directions_transfer_walk_distance", "Walk: %@", directionsFormattedDistance($0)) } ?? JourneyL10n.string("directions_change", "Change"))
+                            .font(.headline)
+                        Spacer()
+                        Button { model.closeTransfer() } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }.accessibilityLabel(JourneyL10n.string("directions_close_transfer_map", "Close transfer map"))
+                    }.padding(12)
+                    Spacer()
+                } else if model.usingMap { mapModeHeader(visibleJourney(itinerary)) } else { details(visibleJourney(itinerary)) }
             } else {
                 results
             }
@@ -111,7 +121,7 @@ struct TripPlannerScreen: View {
             markScreenshotReady()
         }
         .onDisappear {
-            if !navigator.catenaryStack.contains(model.isSavedJourney ? .savedJourney : .tripPlanner) { model.leave() }
+            if !navigator.catenaryStack.contains(model.navigationDestination) { model.leave() }
             search.reset()
         }
         .catenaryOnChange(of: focused) { _, endpoint in
@@ -126,8 +136,8 @@ struct TripPlannerScreen: View {
         .catenaryOnChange(of: model.usingMap) { _, usingMap in
             navigator.presDetent = .height(350)
         }
-        .task(id: model.details ? model.chosen?.identity : nil) {
-            if !model.screenshotAutomation { await liveJourney.observe(model.details ? model.chosen : nil) }
+        .task(id: model.details && model.chosen?.identity != tracking.active?.snapshot.itinerary.identity ? model.chosen?.identity : nil) {
+            if !model.screenshotAutomation { await liveJourney.observe(model.details && model.chosen?.identity != tracking.active?.snapshot.itinerary.identity ? model.chosen : nil) }
         }
         .task(id: debounceKey) {
             guard model.canSearch, !model.searched else { return }
@@ -136,26 +146,25 @@ struct TripPlannerScreen: View {
             model.search()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if fullscreen, let active = tracking.active, focused == nil, model.editing == nil {
-                ActiveJourneyBar(active: active, location: locationManager.lastKnownLocation) {
-                    tracking.showingDetails = true
+            if fullscreen, let active = tracking.active, tracking.guidanceVisible, focused == nil, model.editing == nil, !model.isActiveJourney {
+                ActiveJourneyBar(active: active, itinerary: tracking.visible(active.snapshot.itinerary), location: locationManager.lastKnownLocation) {
+                    navigator.openActiveJourney()
                 }
             }
         }
         .sheet(isPresented: $showsOptions) {
             optionsSheet.presentationBackground(Color(uiColor: .systemGroupedBackground))
         }
-        .alert("Start this trip?", isPresented: Binding(
+        .alert(JourneyL10n.string("journey_tracking_switch_title", "Start this trip?"), isPresented: Binding(
             get: { tracking.switchCandidate != nil },
             set: { if !$0 { tracking.switchCandidate = nil } }
         )) {
-            Button("Dismiss", role: .cancel) { tracking.switchCandidate = nil }
-            Button("Start trip") {
+            Button(JourneyL10n.string("journey_tracking_switch_dismiss", "Dismiss"), role: .cancel) { tracking.switchCandidate = nil }
+            Button(JourneyL10n.string("journey_tracking_switch_confirm", "Start trip")) {
                 tracking.confirmSwitch()
-                JourneyNotifications.shared.requestPermissionForJourney()
             }
         } message: {
-            Text("You're on an active trip to \(tracking.active?.snapshot.destination?.name ?? "your destination"). Do you want to switch to this trip? You can bookmark this trip to be notified of it later.")
+            Text(JourneyL10n.format("journey_tracking_switch_message", "You are on an active trip to %@. Do you want to switch to this trip? You can save this trip to receive notifications later.", tracking.active?.snapshot.destination?.name ?? ""))
         }
         .sheet(isPresented: $showsTimeSheet) {
             TripPlannerTimeSheet(time: model.time, isNow: model.now, arriveBy: model.arriveBy) { time, isNow, arriveBy in
@@ -465,12 +474,11 @@ struct TripPlannerScreen: View {
             requestVisiblePage()
         }
         .modifier(DirectionsResultsScrollObserver { delta in
-            guard !model.earlierLoading, !model.laterLoading else { return }
             pagingDirection = delta > 0 ? .after : .before
             requestVisiblePage()
         })
-        .catenaryOnChange(of: model.itineraries.map(\.identity)) { _, _ in
-            if let pagingAnchor {
+        .catenaryOnChange(of: model.earlierLoading) { _, busy in
+            if !busy, let pagingAnchor, !model.earlierError {
                 self.pagingAnchor = nil
                 pagingDirection = nil
                 Task { @MainActor in
@@ -489,11 +497,11 @@ struct TripPlannerScreen: View {
         }
         let edge = directionsPageAtEdge(direction: pagingDirection, firstVisible: visible.first,
             lastVisible: visible.last, count: model.itineraries.count)
-        if edge == .before, model.canLoadEarlier {
+        if edge == .before, model.canLoadEarlier, !model.earlierError {
             pagingAnchor = visible.first.map { model.itineraries[$0].identity }
             pagingDirection = nil
             model.loadConnections(earlier: true)
-        } else if edge == .after, model.canLoadLater {
+        } else if edge == .after, model.canLoadLater, !model.laterError {
             pagingDirection = nil
             model.loadConnections(earlier: false)
         }
@@ -501,7 +509,7 @@ struct TripPlannerScreen: View {
     /// Retrying a failed page keeps the current results and cursor intact.
     private func connectionEdge(earlier: Bool) -> some View {
         let busy = earlier ? model.earlierLoading : model.laterLoading
-        let canRetry = model.error != nil && (earlier ? model.canLoadEarlier : model.canLoadLater)
+        let canRetry = earlier ? model.earlierError && model.canLoadEarlier : model.laterError && model.canLoadLater
         return Group {
             if busy {
                 ProgressView().frame(maxWidth: .infinity).padding(8)
@@ -569,19 +577,16 @@ struct TripPlannerScreen: View {
                     let isCurrent = tracking.active?.snapshot.itinerary.identity == itinerary.identity
                     Button {
                         if isCurrent {
-                            tracking.end()
+                            tracking.end(expectedIdentity: itinerary.identity)
                         } else {
                             tracking.start(TripPlannerModel.SavedDirectionsJourney(
-                                itinerary: itinerary,
+                                itinerary: model.chosen ?? itinerary,
                                 origin: model.origin,
                                 destination: model.destination
                             ))
-                            if tracking.switchCandidate == nil {
-                                JourneyNotifications.shared.requestPermissionForJourney()
-                            }
                         }
                     } label: {
-                        Text(isCurrent ? "End" : "Start")
+                        Text(isCurrent ? JourneyL10n.string("journey_tracking_end", "End") : JourneyL10n.string("journey_tracking_start", "Start"))
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 18)
                             .frame(height: 38)
@@ -606,7 +611,7 @@ struct TripPlannerScreen: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     DirectionsJourneyEndpoint(name: model.originText, first: true, ended: ended)
                     ForEach(legs.indices, id: \.self) { index in
-                        DirectionsLegView(leg: legs[index], ended: ended)
+                        DirectionsLegView(leg: legs[index], ended: ended, transfer: itinerary.transferFocus(at: index), onOpenTransfer: { model.openTransfer($0); navigator.presDetent = .height(350) })
                     }
                     DirectionsJourneyEndpoint(name: model.destinationText, first: false, ended: ended)
                 }.padding(12)
@@ -614,10 +619,32 @@ struct TripPlannerScreen: View {
             }.id(model.chosen?.identity)
         }
     }
+    private func visibleJourney(_ itinerary: DirectionsItinerary) -> DirectionsItinerary {
+        if tracking.active?.snapshot.itinerary.identity == itinerary.identity { return tracking.visible(itinerary) }
+        return liveJourney.visible(itinerary)
+    }
+
+    private func travelMode(cycling: Bool) -> some View {
+        let selected = model.options.cycling == cycling
+        return Button {
+            var next = model.options
+            next.cycling = cycling
+            next.accessSeconds = cycling ? 1800 : 900
+            next.egressSeconds = cycling ? 1800 : 900
+            model.options = next
+        } label: {
+            Label(cycling ? JourneyL10n.string("directions_cycle", "Cycle") : JourneyL10n.string("directions_walk", "Walk / Run"), systemImage: cycling ? "bicycle" : "figure.walk")
+                .font(.subheadline.weight(.medium))
+                .padding(10)
+                .background(selected ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12), in: Capsule())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var optionsSheet: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("Advanced search")
+                Text(JourneyL10n.string("directions_advanced_search", "Advanced search"))
                     .font(.headline)
                 Spacer()
                 Button {
@@ -627,7 +654,7 @@ struct TripPlannerScreen: View {
                         .font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("Close advanced search")
+                .accessibilityLabel(JourneyL10n.string("directions_done", "Done"))
                 .accessibilityIdentifier("planner.advanced.close")
             }
             .padding(.horizontal, 18)
@@ -635,27 +662,29 @@ struct TripPlannerScreen: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Toggle("Cycle to and from transit", isOn: $model.options.cycling)
-                        .tint(.accentColor)
+                    HStack {
+                        travelMode(cycling: false)
+                        travelMode(cycling: true)
+                        Spacer()
+                    }
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Speed").font(.headline)
-                        Text("Walking pace: \(model.options.walkingPace / 60, specifier: "%.1f") min/km")
-                        Slider(value: $model.options.walkingPace, in: 240...1800, step: 30)
-                        Text("Cycling speed: \(model.options.cyclingKmh, specifier: "%.0f") km/h")
+                        Text(JourneyL10n.format("directions_walk_pace", "Walking pace: %lld:%02lld min/km (%.1f km/h)", Int64(model.options.walkingPace / 60), Int64(model.options.walkingPace.truncatingRemainder(dividingBy: 60)), 3600 / model.options.walkingPace))
+                        Slider(value: Binding(get: { 1440 - min(1200, max(240, model.options.walkingPace)) }, set: { model.options.walkingPace = 1440 - $0 }), in: 240...1200, step: 30)
+                        Text(JourneyL10n.format("directions_cycle_speed", "Cycling speed: %.1f km/h", model.options.cyclingKmh))
                         Slider(value: $model.options.cyclingKmh, in: 5...40, step: 1)
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Maximum travel time").font(.headline)
-                        limit("To first stop", value: $model.options.accessSeconds)
-                        limit("From last stop", value: $model.options.egressSeconds)
-                        limit("Direct walk or cycle", value: $model.options.directSeconds)
+                        limit("directions_access_limit", fallback: "Maximum time to transit: %@", value: $model.options.accessSeconds)
+                        limit("directions_egress_limit", fallback: "Maximum time from transit: %@", value: $model.options.egressSeconds)
+                        limit("directions_direct_limit", fallback: "Direct walk/cycle limit: %@", value: $model.options.directSeconds)
                     }
 
                     Divider()
 
-                    Toggle("Filter means of transport", isOn: $model.options.filterTransportModes)
+                    Toggle(JourneyL10n.string("directions_filter_transport", "Filter means of transport"), isOn: $model.options.filterTransportModes)
                         .tint(.accentColor)
                         .font(.headline)
                         .accessibilityIdentifier("planner.advanced.filter")
@@ -675,14 +704,14 @@ struct TripPlannerScreen: View {
                                         .font(.title3)
                                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                                         .frame(width: 26)
-                                    Text(L10n.string(mode.title))
+                                    Text(JourneyL10n.string("directions_mode_" + mode.rawValue.lowercased(), mode.title))
                                         .foregroundStyle(Color.primary)
                                     Spacer()
                                 }
                                 .frame(minHeight: 38)
                                 .contentShape(Rectangle())
                             }
-                            .accessibilityLabel(Text(L10n.string(mode.title)))
+                            .accessibilityLabel(Text(JourneyL10n.string("directions_mode_" + mode.rawValue.lowercased(), mode.title)))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("planner.mode.\(mode.rawValue)")
                             .disabled(!model.options.filterTransportModes)
@@ -698,7 +727,7 @@ struct TripPlannerScreen: View {
             Button {
                 model.options = DirectionsOptions()
             } label: {
-                Text("Reset options")
+                Text(JourneyL10n.string("directions_reset", "Reset options"))
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 48)
@@ -712,9 +741,9 @@ struct TripPlannerScreen: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
-    private func limit(_ title: String, value: Binding<Double>) -> some View {
+    private func limit(_ key: String, fallback: String, value: Binding<Double>) -> some View {
         VStack(alignment: .leading) {
-            Text("\(title): \(Int(value.wrappedValue / 60)) min")
+            Text(JourneyL10n.format(key, fallback, directionsDurationLabel(value.wrappedValue)))
             // Match Edelweiss's 1...3600-second budget contract.
             Slider(value: value, in: 60...3600, step: 60)
         }
@@ -858,7 +887,7 @@ private struct DirectionsTimelineSegment: View {
 
 func directionsDurationLabel(_ seconds: Double) -> String {
     let minutes = Int(ceil(seconds / 60))
-    return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+    return minutes >= 60 ? JourneyL10n.format("directions_hours_minutes", "%lld h %lld min", Int64(minutes / 60), Int64(minutes % 60)) : JourneyL10n.format("directions_minutes", "%lld min", Int64(minutes))
 }
 
 /// Observe native scrolling (including momentum and pointer input), excluding programmatic anchoring.
@@ -966,6 +995,8 @@ private struct DirectionsJourneyEndpoint: View {
 private struct DirectionsLegView: View {
     let leg: DirectionsLeg
     var ended = false
+    var transfer: JourneyTransferFocus? = nil
+    var onOpenTransfer: ((JourneyTransferFocus) -> Void)? = nil
     @EnvironmentObject private var navigator: viewObject
     @State private var expanded = false
     @Environment(\.colorScheme) private var colorScheme
@@ -985,6 +1016,11 @@ private struct DirectionsLegView: View {
                     HStack(spacing: 6) {
                         LegModeIcon(leg: leg)
                         Text(directionsDistance(leg).map { directionsFormattedDistance($0) } ?? "Distance unavailable")
+                        if let transfer, let onOpenTransfer {
+                            Button { onOpenTransfer(transfer) } label: {
+                                Label(JourneyL10n.string("directions_open_transfer_map", "Open transfer map"), systemImage: "map").font(.caption)
+                            }
+                        }
                     }
                 }
             } else {

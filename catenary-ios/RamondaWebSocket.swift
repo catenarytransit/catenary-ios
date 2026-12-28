@@ -650,7 +650,7 @@ final class JourneyLivePresentation: ObservableObject {
         owner == base.identity ? itinerary ?? base : base
     }
 
-    func observe(_ base: DirectionsItinerary?) async {
+    func observe(_ base: DirectionsItinerary?, allowPast: Bool = false) async {
         let revision = UUID()
         generation = revision
         guard let base else { owner = nil; itinerary = nil; return }
@@ -662,7 +662,7 @@ final class JourneyLivePresentation: ObservableObject {
         }
         let distinct = Dictionary(subscriptions.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
         guard !distinct.isEmpty, let url = URL(string: "wss://ramonda.catenarymaps.org/ws/"),
-              !base.journeyEnded(at: Date().addingTimeInterval(-3600)) else { return }
+              allowPast || !base.journeyEnded(at: Date().addingTimeInterval(-3600)) else { return }
         var initial: [RamondaTripIdentity: SingleTripDataResponse] = [:]
         var updates: [RamondaTripIdentity: SingleTripRealtimeUpdate] = [:]
         let decoder = RamondaMessageDecoder()
@@ -704,6 +704,13 @@ final class JourneyLivePresentation: ObservableObject {
                         }
                         // Keep the original identity for navigation/saving; do not reset the UI on a live update.
                         revised.id = base.identity
+                        if let first = revised.legs.first, !first.street, let departure = first.departureCurrentTime {
+                            revised.startTime = departure
+                        }
+                        if let last = revised.legs.last, !last.street, let arrival = last.arrivalCurrentTime {
+                            revised.endTime = arrival
+                        }
+                        if revised.startTime != base.startTime || revised.endTime != base.endTime { revised.duration = nil }
                         if revised != itinerary { itinerary = revised }
                     }
                 } onCancel: {

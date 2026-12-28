@@ -1,3 +1,4 @@
+import Combine
 import CoreLocation
 import Foundation
 import SwiftUI
@@ -15,12 +16,25 @@ final class ActiveJourneyStore: ObservableObject {
     static let shared = ActiveJourneyStore()
 
     @Published private(set) var active: TrackedJourney?
-    @Published var showingDetails = false
+    struct NotificationTarget: Equatable {
+        let journeyID: String?
+        let nonce = UUID()
+    }
+    @Published var pendingNotification: NotificationTarget?
+    @Published private(set) var liveItinerary: DirectionsItinerary?
+    @Published private(set) var guidanceVisible = false
+    private let live = JourneyLivePresentation()
+    private var liveSubscription: AnyCancellable?
+    private let activity = JourneyActivityCoordinator()
+    private var orphanCleanupDone = false
     @Published var switchCandidate: TripPlannerModel.SavedDirectionsJourney?
     private let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("active-journey.json")
 
     private init() {
+        liveSubscription = live.$itinerary.sink { [weak self] itinerary in
+            self?.liveItinerary = itinerary
+        }
         if let data = try? Data(contentsOf: url),
            let stored = try? JSONDecoder().decode(TrackedJourney.self, from: data),
            !stored.snapshot.itinerary.legs.isEmpty {
@@ -44,17 +58,57 @@ final class ActiveJourneyStore: ObservableObject {
     }
 
     private func install(_ snapshot: TripPlannerModel.SavedDirectionsJourney) {
+        liveItinerary = nil
         active = TrackedJourney(snapshot: snapshot, startedAt: Date())
+        guidanceVisible = false
         persist()
         JourneyNotifications.shared.requestPermissionForJourney()
         JourneyNotifications.shared.syncSoon()
     }
 
-    func end() {
+    func end(expectedIdentity: String? = nil) {
+        if let expectedIdentity, active?.snapshot.itinerary.identity != expectedIdentity { return }
         active = nil
+        liveItinerary = nil
+        guidanceVisible = false
+        activity.finish()
         switchCandidate = nil
         persist()
         JourneyNotifications.shared.syncSoon()
+    }
+
+    func visible(_ base: DirectionsItinerary) -> DirectionsItinerary {
+        guard let liveItinerary, liveItinerary.identity == base.identity else { return base }
+        return liveItinerary
+    }
+
+    func observeJourney() async {
+        await live.observe(active?.snapshot.itinerary, allowPast: true)
+    }
+
+    func refresh(position: CLLocationCoordinate2D?, now: Date = Date()) {
+        guard let active else {
+            if !orphanCleanupDone { activity.finish(); orphanCleanupDone = true }
+            if guidanceVisible { guidanceVisible = false }
+            return
+        }
+        let journey = visible(active.snapshot.itinerary)
+        let start = journey.legs.first?.progressDeparture ?? directionsDate(journey.startTime)
+        let origin = active.snapshot.origin?.coordinate ?? journey.legs.first?.from?.location?.coordinate
+        let destination = active.snapshot.destination?.coordinate ?? journey.legs.last?.to?.location?.coordinate
+        func distance(_ point: CLLocationCoordinate2D?) -> Double? {
+            guard let position, let point, CLLocationCoordinate2DIsValid(point), CLLocationCoordinate2DIsValid(position) else { return nil }
+            return CLLocation(latitude: position.latitude, longitude: position.longitude)
+                .distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
+        }
+        if journeyHasArrived(expectedArrival: journey.estimatedJourneyEnd, now: now,
+                             distanceMeters: distance(destination), hasPosition: position != nil) {
+            end(expectedIdentity: active.snapshot.itinerary.identity)
+            return
+        }
+        let show = journeyShouldShow(start: start, now: now, distanceMeters: distance(origin))
+        if guidanceVisible != show { guidanceVisible = show }
+        activity.reconcile(active: active, itinerary: journey, position: position, now: now)
     }
 
     private func persist() {
@@ -81,15 +135,25 @@ enum ActiveJourneyStage {
     static func evaluate(
         _ snapshot: TripPlannerModel.SavedDirectionsJourney,
         now: Date,
-        userCoordinate: CLLocationCoordinate2D?
+        userCoordinate: CLLocationCoordinate2D?,
+        itinerary: DirectionsItinerary? = nil
     ) -> ActiveJourneyStage {
-        let journey = snapshot.itinerary
+        let journey = itinerary ?? snapshot.itinerary
         let legs = journey.legs
         let nextIndex = legs.firstIndex {
             guard let arrival = directionsDate($0.arrivalCurrentTime ?? $0.endTime) else { return true }
             return now < arrival
         }
         guard let current = nextIndex else {
+            // Late alighting can shift the final access/egress leg beyond its original time.
+            if let last = legs.last, last.street, let end = journey.estimatedJourneyEnd, now < end {
+                let endpoint = snapshot.destination?.coordinate ?? last.to?.location?.coordinate
+                let meters = userCoordinate.flatMap { user in endpoint.map { point in
+                    CLLocation(latitude: user.latitude, longitude: user.longitude)
+                        .distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
+                } }
+                return .finalStreet(last.mode.uppercased() != "WALK", meters)
+            }
             return .arriving(snapshot.destination?.name ?? legs.last?.to?.name ?? "")
         }
         let leg = legs[current]
@@ -152,15 +216,15 @@ enum ActiveJourneyStage {
 
 struct ActiveJourneyBar: View {
     let active: TrackedJourney
+    let itinerary: DirectionsItinerary
     let location: CLLocationCoordinate2D?
     let open: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            if ActiveJourneyStage.shouldShow(active, now: context.date, userCoordinate: location) {
-                Button(action: open) {
+            Button(action: open) {
                     HStack(spacing: 6) {
-                        guidance(ActiveJourneyStage.evaluate(active.snapshot, now: context.date, userCoordinate: location))
+                        guidance(ActiveJourneyStage.evaluate(active.snapshot, now: context.date, userCoordinate: location, itinerary: itinerary))
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
@@ -173,116 +237,38 @@ struct ActiveJourneyBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("journey.active.bar")
-            }
         }
     }
 
     @ViewBuilder private func guidance(_ stage: ActiveJourneyStage) -> some View {
         switch stage {
         case let .boarding(leg, minutes, transfer):
+            let marker = "__CATENARY_SERVICE__"
+            let clock = directionsClock(leg.departureCurrentTime, timezone: leg.from?.timezone)
+            let sentence = transfer
+                ? JourneyL10n.format("journey_tracking_transfer", "Next from %@: %@ at %@ in %lld min", leg.from?.name ?? "", marker, clock, Int64(minutes))
+                : JourneyL10n.format("journey_tracking_departing", "%@ – departing at %@ in %lld min", marker, clock, Int64(minutes))
+            let pieces = sentence.components(separatedBy: marker)
             HStack(spacing: 4) {
-                let ukRail = leg.chateau == NationalRailUtils.chateauID
-                    && !["TW", "ME", "LO", "XR", "HX"].contains(leg.agencyId ?? "")
-                if ukRail {
-                    Text(leg.tripShortName ?? leg.mode).bold()
+                if let first = pieces.first, !first.isEmpty { Text(first) }
+                if !leg.railShowsRouteName {
+                    Text(leg.displayTrainNumber ?? leg.mode).bold()
                 } else {
                     leg.routeBadge(compact: true)
                 }
-                Text(transfer ? "Next from" : "Departing")
-                if transfer { Text(leg.from?.name ?? "") }
-                Text("at \(directionsClock(leg.departureCurrentTime, timezone: leg.from?.timezone))")
-                Text("in \(minutes) min")
-                if let platform = leg.from?.estimatedQuay ?? leg.fromPlatform ?? leg.from?.plannedQuay,
-                   !platform.isEmpty {
-                    Text("· \(platform)")
+                if pieces.count > 1 { Text(pieces[1]) }
+                if let platform = [leg.from?.estimatedQuay, leg.fromPlatform, leg.from?.plannedQuay, leg.from?.platformCode, leg.from?.platform].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                    Text(JourneyL10n.format("journey_tracking_platform", "Platform %@", platform))
                 }
             }
         case let .riding(leg, minutes):
-            Text("Alight at \(leg.to?.name ?? "") in \(minutes) min")
+            Text(JourneyL10n.format("journey_tracking_alight", "Alight at %@ in %lld min", leg.to?.name ?? "", Int64(minutes)))
         case let .finalStreet(cycling, remaining):
             Image(systemName: cycling ? "bicycle" : "figure.walk")
-            if let remaining {
-                Text("\(directionsFormattedDistance(remaining)) remaining")
-            } else {
-                Text(cycling ? "Cycle to destination" : "Walk to destination")
-            }
+            Text(JourneyL10n.format("journey_tracking_remaining", "%@ remaining",
+                remaining.map { directionsFormattedDistance($0) } ?? JourneyL10n.string("directions_distance_unavailable", "Distance unavailable")))
         case let .arriving(destination):
-            Text("Arriving at \(destination)")
-        }
-    }
-}
-
-struct ActiveJourneyDetails: View {
-    @ObservedObject var store: ActiveJourneyStore
-    let close: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let active = store.active {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text("\(active.snapshot.origin?.name ?? "Origin") → \(active.snapshot.destination?.name ?? "Destination")")
-                                .font(.headline)
-                            JourneyPreview(itinerary: active.snapshot.itinerary)
-                            TimelineView(.periodic(from: .now, by: 30)) { context in
-                                if let progress = ActiveJourneyStage.legProgress(active.snapshot.itinerary, now: context.date) {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("Leg \(progress.0) of \(progress.1)")
-                                        ProgressView(value: Double(progress.2), total: 100)
-                                            .accessibilityLabel("Journey progress")
-                                    }
-                                }
-                            }
-                            ForEach(active.snapshot.itinerary.legs.indices, id: \.self) { index in
-                                let leg = active.snapshot.itinerary.legs[index]
-                                HStack(spacing: 10) {
-                                    LegModeIcon(leg: leg)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        if !leg.street { leg.badge }
-                                        Text("\(leg.from?.name ?? "") → \(leg.to?.name ?? "")")
-                                            .font(.subheadline)
-                                        Text("\(directionsClock(leg.departureCurrentTime ?? leg.startTime)) – \(directionsClock(leg.arrivalCurrentTime ?? leg.endTime))")
-                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(12)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground),
-                                            in: RoundedRectangle(cornerRadius: 12))
-                            }
-                        }.padding(20)
-                    }
-                    .safeAreaInset(edge: .bottom) {
-                        Button(role: .destructive) {
-                            store.end()
-                            close()
-                        } label: {
-                            Text("End").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .clipShape(Capsule())
-                        .padding()
-                    }
-                } else {
-                    Label("No active journey", systemImage: "tram")
-                }
-            }
-            .navigationTitle("Active journey")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Back", action: close)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        close()
-                        GlobalViewObject.home()
-                    } label: {
-                        Image(systemName: "house")
-                    }.accessibilityLabel("Home")
-                }
-            }
+            Text(JourneyL10n.format("journey_tracking_arriving", "Arriving at %@", destination))
         }
     }
 }

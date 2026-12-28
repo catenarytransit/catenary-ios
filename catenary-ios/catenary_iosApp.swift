@@ -27,7 +27,10 @@ struct CatenaryMapsApp: App {
             MainUIView(searchViewModel: searchViewModel)
                 .environmentObject(viewobject)
                 .catenaryOnChange(of: scenePhase) { _, phase in
-                    if phase == .active { JourneyNotifications.shared.syncSoon() }
+                    if phase == .active {
+                        viewobject.tripPlanner.pruneExpiredSavedJourneys()
+                        JourneyNotifications.shared.syncSoon()
+                    }
                 }
         }
     }
@@ -37,6 +40,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         JourneyFirebaseBootstrap.configureIfAvailable()
+        JourneyNotifications.shared.registerBackgroundRefresh()
         UNUserNotificationCenter.current().delegate = self
         if FirebaseApp.app() != nil {
             Messaging.messaging().delegate = self
@@ -66,20 +70,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
-        return [.banner, .sound, .badge]
+        let eventID = notification.request.content.userInfo["eventId"] as? String
+        return await MainActor.run { JourneyNotifications.shared.shouldPresent(eventID: eventID) ? [.banner, .sound, .badge] : [] }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse) async {
         let data = response.notification.request.content.userInfo
+        let journeyID = data["journeyId"] as? String
         await MainActor.run {
-            let active = ActiveJourneyStore.shared.active
-            let tappedID = data["journeyId"] as? String
-            if let active, tappedID == JourneyNotifications.stableID(active.snapshot.itinerary) {
-                ActiveJourneyStore.shared.showingDetails = true
-            } else {
-                NotificationCenter.default.post(name: .openJourneyBookmarks, object: nil)
-            }
+            ActiveJourneyStore.shared.pendingNotification = .init(journeyID: journeyID)
         }
     }
 

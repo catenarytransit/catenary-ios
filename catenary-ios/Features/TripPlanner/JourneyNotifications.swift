@@ -1,3 +1,4 @@
+import BackgroundTasks
 import CryptoKit
 import FirebaseCore
 import FirebaseMessaging
@@ -16,6 +17,9 @@ final class JourneyNotifications {
     private let credentialService = "org.catenarymaps.maps.journey-notifier"
     private var registrationToken: String?
     private var reconciliation: Task<Void, Never>?
+    private var dirty = false
+    private let pendingKey = "journey-notifier.pending"
+    private static let refreshIdentifier = "org.catenarymaps.maps.journey-reconcile"
     private let defaults = UserDefaults.standard
 
     /// Can be changed at build time via the app's Info.plist.
@@ -49,17 +53,77 @@ final class JourneyNotifications {
         }
     }
 
+    /// Full replacements must be serialized: cancelling an in-flight HTTP request
+    /// can race with a newer sync and restore stale bookmarks on the server.
     func syncSoon() {
-        reconciliation?.cancel()
+        dirty = true
+        defaults.set(true, forKey: pendingKey)
+        scheduleRefresh()
+        guard reconciliation == nil else { return }
         reconciliation = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled else { return }
-            do {
-                try await synchronize()
-            } catch {
-                NSLog("Journey notifier sync failed: %@", error.localizedDescription)
+            defer { reconciliation = nil }
+            var failures = 0
+            try? await Task.sleep(for: .milliseconds(350))
+            while dirty && !Task.isCancelled {
+                dirty = false
+                do {
+                    let ready = try await synchronize()
+                    if !ready { dirty = true; break }
+                    failures = 0
+                    defaults.set(dirty, forKey: pendingKey)
+                } catch {
+                    dirty = true
+                    defaults.set(true, forKey: pendingKey)
+                    failures += 1
+                    NSLog("Journey notifier reconciliation failed")
+                    // BG refresh / next foreground launch retries durably after this bound.
+                    if failures >= 4 { break }
+                    try? await Task.sleep(for: .seconds(Double(1 << failures)))
+                }
             }
         }
+    }
+
+    func registerBackgroundRefresh() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshIdentifier, using: nil) { task in
+            guard let refresh = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
+            Task { @MainActor in
+                self.syncSoon()
+                let running = self.reconciliation
+                refresh.expirationHandler = { running?.cancel() }
+                await running?.value
+                refresh.setTaskCompleted(success: !self.defaults.bool(forKey: self.pendingKey))
+                self.scheduleRefresh()
+            }
+        }
+    }
+
+    private func scheduleRefresh() {
+        guard FirebaseApp.app() != nil else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshIdentifier)
+        request.earliestBeginDate = Date().addingTimeInterval(15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// The notifier uses at-least-once push delivery. Only suppress known duplicates.
+    func shouldPresent(eventID: String?) -> Bool {
+        guard let id = eventID, !id.isEmpty else { return true }
+        let key = "journey-notifier.seen-events"
+        var seen = defaults.stringArray(forKey: key) ?? []
+        guard !seen.contains(id) else { return false }
+        seen.insert(id, at: 0)
+        defaults.set(Array(seen.prefix(128)), forKey: key)
+        return true
+    }
+
+    private func clearCredentials() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: credentialService,
+            kSecAttrAccount as String: credentialAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+        defaults.removeObject(forKey: "journey-notifier.fcm-token")
     }
 
     private struct DeviceCredentials: Codable {
@@ -187,9 +251,16 @@ final class JourneyNotifications {
 
     /// A sync is a complete replacement; include the current active journey even
     /// when it is not bookmarked. Deduplicate by itinerary identity.
-    func synchronize() async throws {
+    func synchronize() async throws -> Bool {
+        do { return try await synchronizeOnce() } catch NotifierError.http(let status) where status == 401 || status == 404 {
+            clearCredentials()
+            return try await synchronizeOnce()
+        }
+    }
+
+    private func synchronizeOnce() async throws -> Bool {
         guard FirebaseApp.app() != nil, let token = registrationToken ?? Messaging.messaging().fcmToken,
-              !token.isEmpty, endpoint != nil else { return }
+              !token.isEmpty, endpoint != nil else { return false }
         var credentials = savedCredentials()
         if credentials == nil {
             let data = try await send("POST", path: "v1/devices",
@@ -220,6 +291,7 @@ final class JourneyNotifications {
         }
         _ = try await send("POST", path: "v1/journeys/sync",
                            json: ["journeys": bodies], credentials: credentials)
+        return true
     }
 }
 

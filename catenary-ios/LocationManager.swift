@@ -11,6 +11,11 @@ import CoreLocation
 final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObject {
     @Published var lastKnownLocation: CLLocationCoordinate2D?
     var manager = CLLocationManager()
+    private var latestFix: CLLocation?
+    var freshCoordinate: CLLocationCoordinate2D? {
+        guard let fix = latestFix, fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 100, abs(fix.timestamp.timeIntervalSinceNow) < 120 else { return nil }
+        return fix.coordinate
+    }
 
     override init() {
         super.init()
@@ -33,9 +38,11 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
             manager.requestWhenInUseAuthorization()
             
         case .restricted:
+            latestFix = nil; lastKnownLocation = nil
             print("Location restricted")
             
         case .denied:
+            latestFix = nil; lastKnownLocation = nil
             print("Location denied")
             
         case .authorizedAlways, .authorizedWhenInUse:
@@ -56,7 +63,8 @@ final class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObje
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = 5
         
-        lastKnownLocation = locations.first?.coordinate
+        latestFix = locations.last
+        lastKnownLocation = latestFix?.coordinate
 //        manager.stopUpdatingLocation() // optional: stop after first update
     }
 }

@@ -130,7 +130,6 @@ struct DirectionsLeg: Codable, Equatable, Sendable {
     var serviceDeparture: DirectionsEventTime? = nil
     var serviceArrival: DirectionsEventTime? = nil
     var cancelled: Bool? = nil
-    var agencyId: String? = nil
     var agencyName: String? = nil
 
     enum CodingKeys: String, CodingKey {
@@ -138,7 +137,7 @@ struct DirectionsLeg: Codable, Equatable, Sendable {
         case routeShortName, routeLongName, routeId, routeType, chateau, agencyId
         case tripShortName, from, to, fromPlatform, toPlatform
         case intermediateStops, legGeometry, headsign, tripId, tripStartDate, tripStartTime
-        case fromStopSequence, toStopSequence, cancelled, agencyId, agencyName
+        case fromStopSequence, toStopSequence, cancelled, agencyName
         case serviceDeparture = "ServiceDeparture"
         case serviceArrival = "ServiceArrival"
     }
