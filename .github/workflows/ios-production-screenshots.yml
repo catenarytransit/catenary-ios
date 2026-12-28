@@ -222,6 +222,7 @@ jobs:
 
           xcodebuild \
             -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
