@@ -56,6 +56,12 @@ final class JourneyActivityCoordinator {
         case let .arriving(destination):
             state.guidance = JourneyL10n.format("journey_tracking_arriving", "Arriving at %@", destination)
         }
+        switch stage {
+        case let .boarding(leg, _, _), let .riding(leg, _): state.mode = leg.journeyMode
+        case let .finalStreet(cycling, _): state.mode = cycling ? .bike : .walk
+        case .arriving: state.mode = .walk
+        }
+        state.journey = Self.journeyProgress(itinerary, now: now)
         let content = ActivityContent(state: state, staleDate: itinerary.estimatedJourneyEnd?.addingTimeInterval(900))
         if current == nil {
             let attributes = JourneyActivityAttributes(journeyID: id,
@@ -76,6 +82,38 @@ final class JourneyActivityCoordinator {
                 await current.update(content)
             }
         }
+    }
+
+    /// One segment per leg with points between them. Progress is per leg, quantised so the activity
+    /// is not updated on every reconcile tick while riding.
+    static func journeyProgress(_ itinerary: DirectionsItinerary, now: Date) -> JourneyProgress? {
+        let legs = itinerary.legs
+        guard !legs.isEmpty else { return nil }
+        var parts: [JourneyProgress.Part] = [.point(kind: .origin)]
+        for (index, leg) in legs.enumerated() {
+            parts.append(.segment(color: hexColor(leg), mode: leg.journeyMode))
+            parts.append(.point(kind: index == legs.count - 1 ? .destination : .transfer))
+        }
+        // Same rule as ActiveJourneyStage: the current leg is the first one not yet arrived.
+        let current = legs.firstIndex { leg in
+            guard let arrival = leg.progressArrival else { return true }
+            return now < arrival
+        } ?? legs.count
+        var fraction = 0.0
+        if current < legs.count, let departure = legs[current].progressDeparture,
+           let arrival = legs[current].progressArrival, arrival > departure, now > departure {
+            fraction = min(1, now.timeIntervalSince(departure) / arrival.timeIntervalSince(departure))
+        }
+        let raw = (Double(current) + fraction) / Double(legs.count)
+        let tracker = legs[min(current, legs.count - 1)].journeyMode
+        return JourneyProgress(currentProgress: (raw * 50).rounded(.down) / 50, tracker: tracker, parts: parts)
+    }
+
+    private static func hexColor(_ leg: DirectionsLeg) -> String {
+        if leg.street { return "8E8E93" }
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        leg.uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return String(format: "%02X%02X%02X", Int(red * 255), Int(green * 255), Int(blue * 255))
     }
 
     func finish() {
