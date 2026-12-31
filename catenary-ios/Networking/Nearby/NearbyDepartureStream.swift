@@ -354,13 +354,19 @@ actor NearbyDepartureAPI {
                     while !Task.isCancelled {
                         try await Task.sleep(nanoseconds: 5_000_000_000)
                         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                            socket.sendPing { error in
+                            let lock = NSLock()
+                            var resumed = false
+                            socket.sendPing(pongReceiveHandler: { error in
+                                lock.lock()
+                                defer { lock.unlock() }
+                                guard !resumed else { return }
+                                resumed = true
                                 if let error {
                                     continuation.resume(throwing: error)
                                 } else {
                                     continuation.resume()
                                 }
-                            }
+                            })
                         }
                     }
                     try Task.checkCancellation()

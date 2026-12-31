@@ -11,6 +11,7 @@ struct DirectionsMapState: Equatable {
     var selected = 0
     var details = false
     var showTransfers = false
+    var transferFocus: JourneyTransferFocus?
     var picking: Bool?
     var fitRevision = UUID()
 }
@@ -38,7 +39,17 @@ final class TripPlannerModel: ObservableObject {
     @Published private(set) var destinationText = ""
     @Published var editing: Bool?
     @Published var mapPicking: Bool? { didSet { publishMap() } }
-    @Published var options = DirectionsOptions() { didSet { invalidate() } }
+    @Published var options = DirectionsOptions() {
+        didSet {
+            guard options != oldValue else { return }
+            if !isSavedJourney, !restoringOptions, !screenshotAutomation {
+                if let data = try? JSONEncoder().encode(options) { UserDefaults.standard.set(data, forKey: Self.optionsKey) }
+            }
+            invalidate()
+        }
+    }
+    private static let optionsKey = "planner.options.v1"
+    private var restoringOptions = false
     @Published var arriveBy = false { didSet { invalidate() } }
     @Published var now = true { didSet { invalidate() } }
     @Published var time = Date() { didSet { invalidate() } }
@@ -46,8 +57,11 @@ final class TripPlannerModel: ObservableObject {
     @Published var selected = 0 { didSet { publishMap(fit: true); saveSession() } }
     @Published var details = false { didSet { publishMap(fit: true); saveSession() } }
     @Published var showTransfers = false { didSet { publishMap(); saveSession() } }
+    @Published private(set) var transferFocus: JourneyTransferFocus?
     @Published var mapMode = false { didSet { if mapMode { publishMap(fit: true) } } }
     let isSavedJourney: Bool
+    let isActiveJourney: Bool
+    var navigationDestination: CatenaryStackItem { isActiveJourney ? .activeJourney : (isSavedJourney ? .savedJourney : .tripPlanner) }
     private weak var savedJourneyOwner: TripPlannerModel?
     private var savedSubscription: AnyCancellable?
     @Published private(set) var loading = false
@@ -56,6 +70,8 @@ final class TripPlannerModel: ObservableObject {
     @Published private(set) var mapState = DirectionsMapState()
     @Published private(set) var earlierLoading = false
     @Published private(set) var laterLoading = false
+    @Published private(set) var earlierError = false
+    @Published private(set) var laterError = false
     @Published private(set) var previousPageCursor: String?
     @Published private(set) var nextPageCursor: String?
     @Published private(set) var savedJourneys: [String: SavedDirectionsJourney] = [:]
@@ -128,6 +144,7 @@ final class TripPlannerModel: ObservableObject {
     private func persistSavedJourneys(_ updated: [String: SavedDirectionsJourney]) {
         guard !savingJourney else { return }
         let snapshot = updated
+        let addedBookmark = updated.count > savedJourneys.count
         savingJourney = true; saveError = nil
         Task { @MainActor in
             do {
@@ -137,13 +154,16 @@ final class TripPlannerModel: ObservableObject {
                     try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
                 }.value
                 self.savedJourneys = snapshot
+                JourneyNotifications.shared.syncSoon()
+                if addedBookmark { JourneyNotifications.shared.requestPermissionForJourney() }
             } catch { self.saveError = "Unable to save journey. Please try again." }
             self.savingJourney = false
         }
     }
 
     private var request: Task<Void, Never>?
-    private var pageRequest: Task<Void, Never>?
+    private var earlierRequest: Task<Void, Never>?
+    private var laterRequest: Task<Void, Never>?
     private var generation = UUID()
     private var visible = false
     private var awaitingCurrentOrigin = false
@@ -171,19 +191,30 @@ final class TripPlannerModel: ObservableObject {
     var chosen: DirectionsItinerary? { itineraries.indices.contains(selected) ? itineraries[selected] : nil }
     var canSearch: Bool { origin?.isValid == true && destination?.isValid == true }
     var canLoadEarlier: Bool {
-        previousPageCursor != nil && baseQuery != nil && !earlierLoading && !laterLoading && !loading
+        previousPageCursor != nil && baseQuery != nil && !earlierLoading && !loading
     }
     var canLoadLater: Bool {
-        nextPageCursor != nil && baseQuery != nil && !earlierLoading && !laterLoading && !loading
+        nextPageCursor != nil && baseQuery != nil && !laterLoading && !loading
     }
     /// A chosen itinerary made entirely of walk/bike legs always opens in map mode.
     var streetOnly: Bool {
         let legs = chosen?.legs ?? []
         return !legs.isEmpty && legs.allSatisfy(\.street)
     }
-    var usingMap: Bool { details && (mapMode || (streetOnly && !isSavedJourney)) }
+    var usingMap: Bool { details && (transferFocus != nil || mapMode || (streetOnly && !isSavedJourney)) }
 
-    init(savedJourneyOwner: TripPlannerModel? = nil) {
+    func openTransfer(_ focus: JourneyTransferFocus) {
+        transferFocus = focus
+        publishMap(fit: true)
+    }
+
+    func closeTransfer() {
+        transferFocus = nil
+        publishMap(fit: true)
+    }
+
+    init(savedJourneyOwner: TripPlannerModel? = nil, activeJourney: Bool = false) {
+        self.isActiveJourney = activeJourney
         self.savedJourneyOwner = savedJourneyOwner
         self.isSavedJourney = savedJourneyOwner != nil
         if let owner = savedJourneyOwner {
@@ -194,14 +225,20 @@ final class TripPlannerModel: ObservableObject {
            let saved = try? JSONDecoder().decode([String: SavedDirectionsJourney].self, from: data) {
             savedJourneys = saved
         }
+        let preferred = screenshotAutomation ? nil : UserDefaults.standard.data(forKey: Self.optionsKey)
+            .flatMap { try? JSONDecoder().decode(DirectionsOptions.self, from: $0) }
+        if let preferred { options = preferred }
         if let data = store.read(),
            let session = try? JSONDecoder().decode(Session.self, from: data),
            session.origin.isValid, session.destination.isValid,
+           preferred == nil || session.options == preferred,
            !session.itineraries.isEmpty, session.itineraries.count < 100,
            session.itineraries.allSatisfy({ directionsDate($0.startTime) != nil && directionsDate($0.endTime) != nil }) {
             origin = session.origin; destination = session.destination
             originText = session.origin.name; destinationText = session.destination.name
-            options = session.options; arriveBy = session.arriveBy; now = session.now; time = session.time
+            restoringOptions = true; options = session.options; restoringOptions = false
+            if preferred == nil, !screenshotAutomation, let encoded = try? JSONEncoder().encode(options) { UserDefaults.standard.set(encoded, forKey: Self.optionsKey) }
+            arriveBy = session.arriveBy; now = session.now; time = session.time
             itineraries = session.itineraries; selected = min(max(0, session.selected), session.itineraries.count - 1)
             details = session.details; showTransfers = session.showTransfers
             baseQuery = session.requestQuery
@@ -232,14 +269,14 @@ final class TripPlannerModel: ObservableObject {
         editing = nil; mapPicking = nil; publishMap()
     }
     private func cancelRequests() {
-        generation = UUID(); request?.cancel(); pageRequest?.cancel()
-        loading = false; earlierLoading = false; laterLoading = false
+        generation = UUID(); request?.cancel(); earlierRequest?.cancel(); laterRequest?.cancel()
+        loading = false; earlierLoading = false; laterLoading = false; earlierError = false; laterError = false
     }
     func invalidate() {
         cancelRequests(); searched = false; error = nil
         baseQuery = nil; initialPage = nil; earlierPages = []; laterPages = []
         previousPageCursor = nil; nextPageCursor = nil
-        itineraries = []; selected = 0; details = false; mapMode = false; showTransfers = false
+        itineraries = []; selected = 0; details = false; transferFocus = nil; mapMode = false; showTransfers = false
         if !isSavedJourney { store.write(nil) }
         publishMap()
     }
@@ -319,16 +356,16 @@ final class TripPlannerModel: ObservableObject {
         guard let cursor = earlier ? previousPageCursor : nextPageCursor, let base = baseQuery else { return }
         let token = generation
         let id = "catenary-ios-\(UUID().uuidString)"
-        if earlier { earlierLoading = true } else { laterLoading = true }
-        error = nil
+        if earlier { earlierLoading = true; earlierError = false } else { laterLoading = true; laterError = false }
         let direction: ConnectionDirection = earlier ? .before : .after
         let query = directionsPageQuery(base: base, direction: direction, cursor: cursor, requestId: id)
-        pageRequest = Task { @MainActor [weak self] in
+        let job = Task { @MainActor [weak self] in
             guard let self else { return }
             var completedPage: DirectionsPlan?
             do {
                 try await DirectionsStreaming.load(query: query, requestId: id, session: session) { page in completedPage = page }
-                if token == self.generation, let page = completedPage {
+                guard let page = completedPage else { throw URLError(.cannotParseResponse) }
+                if token == self.generation {
                     if earlier {
                         self.earlierPages.append((id: id, page: page))
                         self.previousPageCursor = (page.previousPageCursor?.isEmpty == false && page.previousPageCursor != cursor) ? page.previousPageCursor : nil
@@ -340,13 +377,16 @@ final class TripPlannerModel: ObservableObject {
                     // Persist the final cursors after the busy flag clears below.
                 }
             } catch {
-                if token == self.generation { self.error = error.localizedDescription }
+                if token == self.generation, !Task.isCancelled {
+                    if earlier { self.earlierError = true } else { self.laterError = true }
+                }
             }
             if token == self.generation {
-                if earlier { self.earlierLoading = false } else { self.laterLoading = false }
+                if earlier { self.earlierLoading = false; self.earlierRequest = nil } else { self.laterLoading = false; self.laterRequest = nil }
                 self.saveSession()
             }
         }
+        if earlier { earlierRequest = job } else { laterRequest = job }
     }
     private func publishPages() {
         let selectedIdentity = itineraries.indices.contains(selected) ? itineraries[selected].identity : nil
@@ -361,7 +401,7 @@ final class TripPlannerModel: ObservableObject {
         if fit, screenshotAutomation { ScreenshotReadiness.shared.invalidateMapReady() }
 #endif
         mapState = DirectionsMapState(visible: visible, origin: origin, destination: destination,
-            itineraries: itineraries, selected: selected, details: details, showTransfers: showTransfers, picking: mapPicking,
+            itineraries: itineraries, selected: selected, details: details, showTransfers: showTransfers, transferFocus: transferFocus, picking: mapPicking,
             fitRevision: fit ? UUID() : mapState.fitRevision)
     }
     /// One completed search, including the exact itinerary being viewed and the cursors needed to keep paging.

@@ -12,6 +12,10 @@ import SwiftUI
 import CoreLocation
 import MapLibreSwiftUI
 
+extension Notification.Name {
+    static let openJourneyBookmarks = Notification.Name("catenary.openJourneyBookmarks")
+}
+
 struct BottomDrawer: View {
     @Binding var selectedDetent: PresentationDetent
     let sheetHeight: CGFloat
@@ -26,6 +30,7 @@ struct BottomDrawer: View {
     @FocusState private var isFocused: Bool
     @State private var isSearchActive = false
     @State private var showsSavedJourneys = false
+    @ObservedObject private var tracking = ActiveJourneyStore.shared
 
     var body: some View {
         Group {
@@ -63,6 +68,27 @@ struct BottomDrawer: View {
                         .transition(.opacity)
                     }
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let active = tracking.active, tracking.guidanceVisible, !viewObject.globalSearchFocused,
+               viewObject.tripPlanner.editing == nil, viewObject.plannerMapState.transferFocus == nil, !viewObject.showLayerSelector {
+                ActiveJourneyBar(active: active, itinerary: tracking.visible(active.snapshot.itinerary), location: locationManager.lastKnownLocation) {
+                    viewObject.openActiveJourney()
+                }
+            }
+        }
+        .task(id: tracking.pendingNotification) {
+            guard let notification = tracking.pendingNotification else { return }
+            tracking.pendingNotification = nil
+            if let active = tracking.active, JourneyNotifications.stableID(active.snapshot.itinerary) == notification.journeyID {
+                showsSavedJourneys = false
+                viewObject.openActiveJourney()
+            } else if let saved = viewObject.tripPlanner.savedJourneys.values.first(where: { JourneyNotifications.stableID($0.itinerary) == notification.journeyID }) {
+                showsSavedJourneys = false
+                viewObject.openSavedJourney(saved)
+            } else {
+                showsSavedJourneys = true
             }
         }
         .fullScreenCover(isPresented: $showsSavedJourneys) {
@@ -136,6 +162,7 @@ struct BottomDrawer: View {
             }
         }
         .catenaryOnChange(of: isFocused) { _, focused in
+            viewObject.globalSearchFocused = focused
             if focused {
                 isSearchActive = true
             }
@@ -360,6 +387,8 @@ private struct CatenaryStackDestinationView: View {
             TripPlannerPresentation(model: viewObject.tripPlanner, locationManager: locationManager)
         case .savedJourney:
             TripPlannerPresentation(model: viewObject.savedJourneyPlanner, locationManager: locationManager)
+        case .activeJourney:
+            TripPlannerPresentation(model: viewObject.activeJourneyPlanner, locationManager: locationManager)
 
         case .settings:
             SettingsScreen()
@@ -421,6 +450,7 @@ private struct StackDestinationSummary: View {
         case .mapSelectionScreen: return L10n.string("Selection")
         case .tripPlanner: return L10n.string("Directions")
         case .savedJourney: return L10n.string("Trips")
+        case .activeJourney: return L10n.string("Active journey")
         case .evacuation: return L10n.string("Evacuation")
         case .settings: return L10n.string("Settings")
         case .block: return L10n.string("Block")
@@ -462,7 +492,7 @@ private struct StackDestinationSummary: View {
             ])
         case let .evacuation(details):
             return [("Status", details.status), ("Source", details.source.name)]
-        case .mapSelectionScreen, .settings, .tripPlanner, .savedJourney:
+        case .mapSelectionScreen, .settings, .tripPlanner, .savedJourney, .activeJourney:
             return []
         }
     }

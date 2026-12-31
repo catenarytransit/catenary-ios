@@ -33,6 +33,30 @@ expect(departureJSON["arrival_unix_seconds"] == nil, "Arrival field must be omit
 expect(departureJSON["preTransitModes"] as? [String] == ["WALK"], "Walking access")
 expect(abs((departureJSON["pedestrianSpeed"] as! Double) - 1000 / 840) < 0.0001, "Walking pace to metres per second")
 expect(departureJSON["detailed_legs"] as? Bool == true, "Detailed legs")
+expect(departureJSON["modeAndModeOfOperationFilter"] == nil, "Disabled filters remain unrestricted")
+var filtered = DirectionsOptions()
+filtered.filterTransportModes = true
+filtered.transportModes = [.train, .metro, .coach]
+let filteredRequest = try DirectionsRequest(from: origin, to: destination, date: date,
+    arriveBy: false, options: filtered)
+let filteredJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(filteredRequest)) as! [String: Any]
+let includeModes = filteredJSON["modeAndModeOfOperationFilter"] as! [[String: Any]]
+expect(includeModes.count == 1, "Inclusive filter is a single entry")
+expect(includeModes[0]["exclude"] as? Bool == false, "Filter entry includes selected modes")
+expect(includeModes[0]["ptModes"] as? [String] == ["TRAIN", "METRO", "COACH"], "Distinct coach mode retained")
+filtered.transportModes = []
+let excludedAllRequest = try DirectionsRequest(from: origin, to: destination, date: date,
+    arriveBy: false, options: filtered)
+let excludedAllJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(excludedAllRequest)) as! [String: Any]
+let excludedModes = excludedAllJSON["modeAndModeOfOperationFilter"] as! [[String: Any]]
+expect(excludedModes.count == 2, "Zero checked boxes create include then exclude filter")
+expect(excludedModes[1]["exclude"] as? Bool == true && excludedModes[1]["ptModes"] as? [String] == ["TRAIN"],
+    "Empty mask excludes the sentinel train mode")
+let legacyOptions = try JSONDecoder().decode(DirectionsOptions.self,
+    from: Data(#"{"cycling":true,"walkingPace":750,"cyclingKmh":20,"accessSeconds":600,"egressSeconds":600,"directSeconds":1800}"#.utf8))
+expect(legacyOptions.cycling && !legacyOptions.filterTransportModes,
+    "Older saved options default to an unrestricted transport mode mask")
+expect(legacyOptions.transportModes == Set(PublicTransportMode.allCases), "Legacy options select all boxes")
 var cycling = DirectionsOptions(); cycling.cycling = true; cycling.cyclingKmh = 18
 let arrival = try DirectionsRequest(from: origin, to: destination, date: date, arriveBy: true, options: cycling)
 let arrivalJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(arrival)) as! [String: Any]
@@ -437,3 +461,22 @@ let legacyLayerData = try JSONEncoder().encode(LayerCategorySettings())
 let legacyLayer = try JSONDecoder().decode(LayerCategorySettings.self, from: legacyLayerData)
 expect(legacyLayer.routesMinZoom == nil && legacyLayer.effectiveRoutesMinZoom("localrail") == 5, "Old settings preserve default")
 print("Compose parity contracts passed")
+
+let arrivalGuard = Date(timeIntervalSince1970: 100_000)
+expect(!journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(-181), distanceMeters: 0, hasPosition: true), "Early proximity cannot end a journey")
+expect(journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(-180), distanceMeters: 75, hasPosition: true), "Arrival proximity window")
+expect(!journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(3600), distanceMeters: 500, hasPosition: true), "Position away from destination prevents auto-end")
+expect(!journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(899), distanceMeters: nil, hasPosition: false), "Offline completion waits 15 minutes")
+expect(journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(900), distanceMeters: nil, hasPosition: false), "Offline completion fallback")
+expect(journeyShouldShow(start: arrivalGuard, now: arrivalGuard.addingTimeInterval(-10800), distanceMeters: 5000), "Three-hour five-kilometre guidance window")
+expect(!journeyShouldShow(start: arrivalGuard, now: arrivalGuard.addingTimeInterval(-10801), distanceMeters: 0), "Too early for guidance")
+expect(journeyShouldShow(start: arrivalGuard, now: arrivalGuard, distanceMeters: nil), "Guide after departure even offline")
+let transferFixture = try JSONDecoder().decode(DirectionsItinerary.self, from: Data(#"{"startTime":"2026-12-28T10:00:00Z","endTime":"2026-12-28T11:00:00Z","legs":[{"mode":"RAIL","chateau":"a","to":{"name":"Station","stopId":"a","lat":1,"lon":1,"platform":"4"}},{"mode":"WALK","from":{"lat":1,"lon":1},"to":{"lat":1,"lon":1}},{"mode":"RAIL","chateau":"a","from":{"name":"Station","stopId":"a","lat":1,"lon":1,"platform":"4"}}]}"#.utf8))
+let tf = transferFixture.transferFocus(at: 1)
+expect(tf?.samePlatform == true && tf?.distanceMeters == nil, "Same platform transfer")
+expect(tf?.points.isEmpty == false, "Same platform still has location")
+expect(transferFixture.transferFocus(at: 0) == nil, "Transit segment is not a transfer")
+var differentPlatform = transferFixture
+differentPlatform.legs[2].from?.platform = "5"
+expect(differentPlatform.transferFocus(at: 1)?.samePlatform == false, "Different quay wins over shared station")
+print("Journey tracking and transfer contracts passed")

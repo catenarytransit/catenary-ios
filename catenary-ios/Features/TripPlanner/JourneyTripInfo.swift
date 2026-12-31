@@ -85,7 +85,7 @@ extension DirectionsLeg {
         result.routeShortName = nonBlank(routeShortName) ?? data.routeShortName
         result.routeLongName = nonBlank(routeLongName) ?? data.routeLongName
         result.tripShortName = nonBlank(tripShortName) ?? data.tripShortName
-        result.cancelled = data.isCancelled ?? cancelled
+        result.cancelled = data.isCancelled == true || data.deleted == true || cancelled == true
         guard let range = JourneyTripRange.resolve(stops: data.stopTimes, segment: singleTripInfo?.journeySegment) else { return result }
 
         let formatter = ISO8601DateFormatter()
@@ -102,17 +102,55 @@ extension DirectionsLeg {
             return matches.count == 1 ? matches.first : nil
         }
 
+        func event(_ current: DirectionsEventTime?, scheduled: Int64?, predicted: Int64?) -> DirectionsEventTime? {
+            let baseline = iso(scheduled) ?? current?.timetabledTime
+            let estimate = iso(predicted) ?? current?.estimatedTime
+            guard baseline != nil || estimate != nil || current?.recordedAtTime != nil else { return current }
+            return DirectionsEventTime(timetabledTime: baseline, estimatedTime: estimate, recordedAtTime: current?.recordedAtTime)
+        }
+        func platform(_ stop: SingleTripStopTime) -> String? {
+            refresh(stop)?.realtimePlatformString ?? stop.realtimePlatformString
+        }
+        func skipped(_ stop: SingleTripStopTime) -> Bool {
+            (refresh(stop)?.scheduleRelationship ?? stop.scheduleRelationship) == 1
+        }
         let departure = data.stopTimes[range.from], arrival = data.stopTimes[range.to]
-        if let actual = refresh(departure)?.realtimeDeparture?.time ?? departure.realtimeDeparture?.time {
-            result.serviceDeparture = DirectionsEventTime(timetabledTime: iso(departure.scheduledDepartureTimeUnixSeconds) ?? departureEvent?.timetabledTime ?? startTime,
-                estimatedTime: iso(actual))
+        result.serviceDeparture = event(departureEvent, scheduled: departure.scheduledDepartureTimeUnixSeconds,
+            predicted: refresh(departure)?.realtimeDeparture?.time ?? departure.realtimeDeparture?.time)
+        result.serviceArrival = event(arrivalEvent, scheduled: arrival.scheduledArrivalTimeUnixSeconds,
+            predicted: refresh(arrival)?.realtimeArrival?.time ?? arrival.realtimeArrival?.time)
+        result.fromPlatform = platform(departure) ?? fromPlatform
+        result.toPlatform = platform(arrival) ?? toPlatform
+        result.from?.estimatedQuay = platform(departure) ?? from?.estimatedQuay
+        result.to?.estimatedQuay = platform(arrival) ?? to?.estimatedQuay
+        result.from?.notServicedStop = skipped(departure) || from?.notServicedStop == true
+        result.to?.notServicedStop = skipped(arrival) || to?.notServicedStop == true
+        // Only consider calls within the passenger's segment. Ambiguous loops are matched
+        // by scheduled time; never apply an update by repeated stop ID alone.
+        let calls = data.stopTimes[range.from...range.to]
+        result.intermediateStops = intermediateStops?.map { original in
+            guard let id = original.stopId else { return original }
+            let matches = calls.filter { $0.stopID == id }
+            let call: SingleTripStopTime?
+            if matches.count == 1 { call = matches.first }
+            else if let reference = directionsDate(original.serviceDeparture?.timetabledTime ?? original.scheduledDeparture ?? original.scheduledArrival) {
+                call = matches.compactMap { stop -> (SingleTripStopTime, Double)? in
+                    guard let seconds = stop.scheduledDepartureTimeUnixSeconds ?? stop.scheduledArrivalTimeUnixSeconds else { return nil }
+                    return (stop, abs(Double(seconds) - reference.timeIntervalSince1970))
+                }.min { $0.1 < $1.1 }?.0
+            } else { call = nil }
+            guard let call else { return original }
+            var stop = original
+            stop.serviceArrival = event(original.serviceArrival, scheduled: call.scheduledArrivalTimeUnixSeconds,
+                predicted: refresh(call)?.realtimeArrival?.time ?? call.realtimeArrival?.time)
+            stop.serviceDeparture = event(original.serviceDeparture, scheduled: call.scheduledDepartureTimeUnixSeconds,
+                predicted: refresh(call)?.realtimeDeparture?.time ?? call.realtimeDeparture?.time)
+            stop.arrival = stop.serviceArrival?.effectiveTime ?? original.arrival
+            stop.departure = stop.serviceDeparture?.effectiveTime ?? original.departure
+            stop.estimatedQuay = platform(call) ?? original.estimatedQuay
+            stop.notServicedStop = skipped(call) || original.notServicedStop == true
+            return stop
         }
-        if let actual = refresh(arrival)?.realtimeArrival?.time ?? arrival.realtimeArrival?.time {
-            result.serviceArrival = DirectionsEventTime(timetabledTime: iso(arrival.scheduledArrivalTimeUnixSeconds) ?? arrivalEvent?.timetabledTime ?? endTime,
-                estimatedTime: iso(actual))
-        }
-        result.fromPlatform = refresh(departure)?.realtimePlatformString ?? departure.realtimePlatformString ?? fromPlatform
-        result.toPlatform = refresh(arrival)?.realtimePlatformString ?? arrival.realtimePlatformString ?? toPlatform
         return result
     }
 }

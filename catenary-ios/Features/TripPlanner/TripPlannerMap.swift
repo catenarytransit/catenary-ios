@@ -28,6 +28,34 @@ final class TripPlannerMapCoordinator: ObservableObject {
         for id in sources { if let source = style.source(withIdentifier: id) { style.removeSource(source) } }
         layers = []; sources = []
         guard state.visible else { return }
+        if let focus = state.transferFocus {
+            var points = focus.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            for (index, leg) in focus.legs.enumerated() {
+                var coordinates = directionsCoordinates(leg).map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+                guard coordinates.count >= 2 else { continue }
+                let id = "planner-focused-transfer-\(index)"
+                let source = MLNShapeSource(identifier: id, shape: MLNPolylineFeature(coordinates: &coordinates, count: UInt(coordinates.count)), options: nil)
+                style.addSource(source); sources.insert(id)
+                let line = MLNLineStyleLayer(identifier: id, source: source)
+                line.lineColor = NSExpression(forConstantValue: UIColor.systemBlue)
+                line.lineWidth = NSExpression(forConstantValue: 5)
+                line.lineDashPattern = NSExpression(forConstantValue: [1, 1.5])
+                style.addLayer(line); layers.insert(id)
+            }
+            if let a = focus.arrival.to?.location { addEndpoint(a.coordinate, origin: true, style: style); points.append(a.coordinate) }
+            if let b = focus.departure.from?.location { addEndpoint(b.coordinate, origin: false, style: style); points.append(b.coordinate) }
+            if state.fitRevision != fitted, !points.isEmpty {
+                fitted = state.fitRevision
+                let pad = 0.00015
+                let south = max(-90, (points.map(\.latitude).min() ?? 0) - pad)
+                let north = min(90, (points.map(\.latitude).max() ?? 0) + pad)
+                let west = max(-180, (points.map(\.longitude).min() ?? 0) - pad)
+                let east = min(180, (points.map(\.longitude).max() ?? 0) + pad)
+                map.setVisibleCoordinateBounds(MLNCoordinateBounds(sw: .init(latitude: south, longitude: west), ne: .init(latitude: north, longitude: east)),
+                    edgePadding: UIEdgeInsets(top: 80, left: 40, bottom: 60, right: 40), animated: true)
+            }
+            return
+        }
         let journeys = Array(state.itineraries.enumerated())
         var bounds: [CLLocationCoordinate2D] = []
         // Draw selected journey last so its full colour remains visible.

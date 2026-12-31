@@ -51,6 +51,8 @@ private let persistedMapCameraAtLaunch = MapCameraPersistence.load()
 class viewObject: ObservableObject {
     let tripPlanner = TripPlannerModel()
     lazy var savedJourneyPlanner = TripPlannerModel(savedJourneyOwner: tripPlanner)
+    lazy var activeJourneyPlanner = TripPlannerModel(savedJourneyOwner: tripPlanner, activeJourney: true)
+    private var activePlannerSubscription: AnyCancellable?
     private var savedPlannerSubscription: AnyCancellable?
     @Published var plannerMapState = DirectionsMapState()
     var userCoordinate: CLLocationCoordinate2D?
@@ -152,7 +154,7 @@ class viewObject: ObservableObject {
 
     init() {
         plannerSubscription = tripPlanner.$mapState.sink { [weak self] state in
-            guard let self, !self.catenaryStack.contains(.savedJourney) else { return }
+            guard let self, !self.catenaryStack.contains(.savedJourney), !self.catenaryStack.contains(.activeJourney) else { return }
             self.plannerMapState = state
         }
 
@@ -218,17 +220,41 @@ class viewObject: ObservableObject {
         }
     }
     @Published var showLayerSelector: Bool = false
+    @Published var globalSearchFocused: Bool = false
     @Published private(set) var catenaryStack: [CatenaryStackItem] = []
 
     var currentStackItem: CatenaryStackItem? { catenaryStack.last }
 
     func openSavedJourney(_ saved: TripPlannerModel.SavedDirectionsJourney, showMap: Bool = false) {
         savedPlannerSubscription = savedJourneyPlanner.$mapState.sink { [weak self] state in
-            self?.plannerMapState = state
+            guard let self, !self.catenaryStack.contains(.activeJourney) else { return }; self.plannerMapState = state
         }
         savedJourneyPlanner.openSavedJourney(saved, showMap: showMap)
         push(.savedJourney)
         if showMap { presDetent = .height(350) }
+    }
+
+    @MainActor func openActiveJourney() {
+        guard let active = ActiveJourneyStore.shared.active else { return }
+        if let position = catenaryStack.lastIndex(of: .activeJourney) {
+            catenaryStack = Array(catenaryStack.prefix(through: position))
+            if activeJourneyPlanner.chosen?.identity != active.snapshot.itinerary.identity {
+                activeJourneyPlanner.openSavedJourney(active.snapshot, showMap: true)
+            }
+        } else {
+            activePlannerSubscription = activeJourneyPlanner.$mapState.sink { [weak self] state in
+                self?.plannerMapState = state
+            }
+            activeJourneyPlanner.openSavedJourney(active.snapshot, showMap: true)
+            push(.activeJourney)
+        }
+        presDetent = .height(350)
+    }
+
+    private func closeActiveJourney() {
+        activePlannerSubscription = nil
+        activeJourneyPlanner.leave()
+        plannerMapState = catenaryStack.contains(.savedJourney) ? savedJourneyPlanner.mapState : tripPlanner.mapState
     }
 
     private func closeSavedJourney() {
@@ -284,13 +310,16 @@ class viewObject: ObservableObject {
     func pop() -> CatenaryStackItem? {
         let item = catenaryStack.popLast()
         if item == .savedJourney { closeSavedJourney() }
+        if item == .activeJourney { closeActiveJourney() }
         return item
     }
 
     func home() {
         selectedTransitContext = nil
         let hadSavedJourney = catenaryStack.contains(.savedJourney)
+        let hadActiveJourney = catenaryStack.contains(.activeJourney)
         catenaryStack.removeAll()
+        if hadActiveJourney { closeActiveJourney() }
         if hadSavedJourney { closeSavedJourney() }
         selectedStopContext = nil
         presDetent = .height(350)

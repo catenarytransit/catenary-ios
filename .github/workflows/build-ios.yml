@@ -101,6 +101,7 @@ jobs:
 
           xcodebuild \
             -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
@@ -120,6 +121,7 @@ jobs:
               -destination "generic/platform=iOS Simulator" \
               -derivedDataPath "$DERIVED_DATA" \
               -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+              -disableAutomaticPackageResolution \
               -skipPackagePluginValidation \
               -skipMacroValidation \
               CODE_SIGNING_ALLOWED=NO \
@@ -160,6 +162,7 @@ jobs:
 
           xcodebuild \
             -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"

@@ -13,5 +13,7 @@ swiftc catenary-ios/Features/TripPlanner/DirectionsModels.swift \
   catenary-ios/Features/Map/Models/ContextStopLabels.swift \
   catenary-ios/SearchHistoryStore.swift \
   catenary-ios/Features/TripPlanner/JourneyTripInfo.swift \
+  catenary-ios/Features/TripPlanner/JourneyGuidanceTiming.swift \
+  catenary-ios/Features/TripPlanner/JourneyTransferFocus.swift \
   Tests/TripPlanner/main.swift -o "$test_binary"
 "$test_binary"

@@ -192,14 +192,14 @@ enum DirectionsStreaming {
                         // during cleanup); guard so a duplicate call can't double-resume.
                         let lock = NSLock()
                         var didResume = false
-                        task.sendPing { error in
+                        task.sendPing(pongReceiveHandler: { error in
                             lock.lock()
                             defer { lock.unlock() }
                             guard !didResume else { return }
                             didResume = true
                             if let error { continuation.resume(throwing: error) }
                             else { continuation.resume() }
-                        }
+                        })
                     }
                     try await Task.checkCancellation()
                     try await task.send(.string(try buildEnvelope(query: query, requestId: requestId)))
