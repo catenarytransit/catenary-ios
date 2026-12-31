@@ -3,8 +3,6 @@ name: iOS Screenshots
 on:
   workflow_dispatch:
   push:
-    branches:
-      - dev
   pull_request:
     branches:
       - dev
@@ -181,6 +179,7 @@ jobs:
 
           xcodebuild \
             -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
@@ -194,9 +193,10 @@ jobs:
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -configuration Debug \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
             -skipPackagePluginValidation \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \

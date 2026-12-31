@@ -33,6 +33,30 @@ expect(departureJSON["arrival_unix_seconds"] == nil, "Arrival field must be omit
 expect(departureJSON["preTransitModes"] as? [String] == ["WALK"], "Walking access")
 expect(abs((departureJSON["pedestrianSpeed"] as! Double) - 1000 / 840) < 0.0001, "Walking pace to metres per second")
 expect(departureJSON["detailed_legs"] as? Bool == true, "Detailed legs")
+expect(departureJSON["modeAndModeOfOperationFilter"] == nil, "Disabled filters remain unrestricted")
+var filtered = DirectionsOptions()
+filtered.filterTransportModes = true
+filtered.transportModes = [.train, .metro, .coach]
+let filteredRequest = try DirectionsRequest(from: origin, to: destination, date: date,
+    arriveBy: false, options: filtered)
+let filteredJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(filteredRequest)) as! [String: Any]
+let includeModes = filteredJSON["modeAndModeOfOperationFilter"] as! [[String: Any]]
+expect(includeModes.count == 1, "Inclusive filter is a single entry")
+expect(includeModes[0]["exclude"] as? Bool == false, "Filter entry includes selected modes")
+expect(includeModes[0]["ptModes"] as? [String] == ["TRAIN", "METRO", "COACH"], "Distinct coach mode retained")
+filtered.transportModes = []
+let excludedAllRequest = try DirectionsRequest(from: origin, to: destination, date: date,
+    arriveBy: false, options: filtered)
+let excludedAllJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(excludedAllRequest)) as! [String: Any]
+let excludedModes = excludedAllJSON["modeAndModeOfOperationFilter"] as! [[String: Any]]
+expect(excludedModes.count == 2, "Zero checked boxes create include then exclude filter")
+expect(excludedModes[1]["exclude"] as? Bool == true && excludedModes[1]["ptModes"] as? [String] == ["TRAIN"],
+    "Empty mask excludes the sentinel train mode")
+let legacyOptions = try JSONDecoder().decode(DirectionsOptions.self,
+    from: Data(#"{"cycling":true,"walkingPace":750,"cyclingKmh":20,"accessSeconds":600,"egressSeconds":600,"directSeconds":1800}"#.utf8))
+expect(legacyOptions.cycling && !legacyOptions.filterTransportModes,
+    "Older saved options default to an unrestricted transport mode mask")
+expect(legacyOptions.transportModes == Set(PublicTransportMode.allCases), "Legacy options select all boxes")
 var cycling = DirectionsOptions(); cycling.cycling = true; cycling.cyclingKmh = 18
 let arrival = try DirectionsRequest(from: origin, to: destination, date: date, arriveBy: true, options: cycling)
 let arrivalJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(arrival)) as! [String: Any]
@@ -215,7 +239,7 @@ expect(selectedRange.stop(2) == JourneyStopPresentation(active: true, endpoint: 
 expect(selectedRange.stop(3) == JourneyStopPresentation(active: true, endpoint: false, incomingActive: true, outgoingActive: true), "Intermediate stop fully active")
 expect(selectedRange.stop(4) == JourneyStopPresentation(active: true, endpoint: true, incomingActive: true, outgoingActive: false), "Alighting pearl splits contrast")
 expect(!selectedRange.stop(5).active, "Later stops muted")
-for field in ["tripId", "tripStartDate", "chateau", "startTime"] {
+for field in ["tripId", "chateau"] {
     var missing = try JSONSerialization.jsonObject(with: Data(tripInfoFixture.utf8)) as! [String: Any]
     missing.removeValue(forKey: field)
     let leg = try JSONDecoder().decode(DirectionsLeg.self, from: JSONSerialization.data(withJSONObject: missing))
@@ -224,7 +248,7 @@ for field in ["tripId", "tripStartDate", "chateau", "startTime"] {
 var streetTrip = tripInfoLeg; streetTrip.mode = "WALK"
 expect(streetTrip.singleTripInfo == nil, "Street legs do not offer trip info")
 var badTimeTrip = tripInfoLeg; badTimeTrip.startTime = "invalid"
-expect(badTimeTrip.singleTripInfo == nil, "Invalid times do not offer trip info")
+expect(badTimeTrip.singleTripInfo != nil && badTimeTrip.singleTripInfo?.journeySegment == nil, "Invalid times disable highlighting, not navigation")
 let oldLeg = try JSONDecoder().decode(DirectionsLeg.self, from: Data(#"{"mode":"BUS"}"#.utf8))
 expect(oldLeg.singleTripInfo == nil, "Older saved journeys remain readable")
 print("Trip info metadata, overnight services, loop matching and segment presentation passed")
@@ -305,3 +329,154 @@ expect(!SearchHistoryStore.matchingItems(for: "not-the-same-place").contains(whe
 expect(SearchHistoryStore.normalizedSearchText("  CAFÉ   PRIMROSE  ") == "cafe primrose",
     "History normalizes accents and repeated whitespace")
 print("Search history instant visited-place prefix matching passed")
+
+// Connection-aware labels, ported from catenary-web #445.
+let connectionsFixture = #"""
+{
+    "connections_per_stop": {
+        "platform": {"local":["rail","bus","selected"],"other":["bus"]},
+        "station": {"local":["rail","rail","metro","tram","missing"]}
+    },
+    "connecting_routes": {
+        "local": {"rail":{"route_type":2},"bus":{"route_type":3},"selected":{"route_type":2},
+                  "metro":{"route_type":1},"tram":{"route_type":0}},
+        "other": {"bus":{"route_type":3}}
+    }
+}
+"""#
+let tripConnections = try JSONDecoder().decode(SingleTripDataResponse.self, from: Data(connectionsFixture.utf8))
+expect(tripConnections.connections.score(stopIDs: ["platform", "station"], chateauID: "local", routeID: "selected") == 12,
+       "Connection weights, unique chateau/route IDs, station/platform deduplication and selected-route exclusion")
+let restoredConnections = try JSONDecoder().decode(SingleTripDataResponse.self, from: JSONEncoder().encode(tripConnections))
+expect(restoredConnections.connections == tripConnections.connections, "Connection metadata survives encoding")
+let noConnections = try JSONDecoder().decode(SingleTripDataResponse.self, from: Data("{}".utf8))
+expect(noConnections.connections.score(stopIDs: ["platform"], chateauID: "local", routeID: nil) == 0,
+       "Missing optional connection metadata remains usable")
+let malformedConnections = try JSONDecoder().decode(SingleTripDataResponse.self,
+    from: Data(#"{"connections_per_stop":[],"connecting_routes":null}"#.utf8))
+expect(malformedConnections.connections.score(stopIDs: ["platform"], chateauID: "local", routeID: nil) == 0,
+       "Malformed optional connection metadata remains usable")
+
+func mapLabelStops(_ count: Int, step: Double = 0.025,
+                   score: (Int) -> Int = { _ in 0 }) -> [ContextStopLabelCandidate] {
+    (0..<count).map { ContextStopLabelCandidate(latitude: 0, longitude: Double($0) * step, connectionScore: score($0)) }
+}
+
+for (type, minimum, full) in [(3, 10, 13), (11, 10, 13), (700, 10, 13), (200, 7, 13),
+                               (209, 7, 13), (0, 7, 11), (1, 7, 11), (2, 3, 10), (100, 3, 10)] {
+    let ranking = ContextStopLabels.rank(mapLabelStops(20), routeType: type)
+    expect(ranking.first?.minimumZoom == minimum && ranking.first?.terminalRole == 1,
+           "First stop at mode minimum")
+    expect(ranking.last?.minimumZoom == minimum && ranking.last?.terminalRole == 2,
+           "Last stop at mode minimum")
+    expect(ranking.allSatisfy { $0.minimumZoom >= minimum && $0.minimumZoom <= full },
+           "All stops eligible by the full-detail zoom")
+}
+let coachRanking = ContextStopLabels.rank(mapLabelStops(10, step: 0.4) { $0 == 3 ? 4 : 0 }, routeType: 200)
+expect(coachRanking[3].minimumZoom == 7 && coachRanking.filter { $0.minimumZoom == 7 }.count < 10,
+       "A major coach transfer can appear at z7 without labelling every stop")
+let preferredRanking = ContextStopLabels.rank(mapLabelStops(20) { $0 == 6 ? 4 : ($0 == 5 ? 2 : 0) }, routeType: 3)
+expect(preferredRanking[6].minimumZoom == 10 && preferredRanking[5].minimumZoom > 10,
+       "Rail interchange wins over nearby weaker bus connections")
+let mixedRoute = mapLabelStops(40) { $0 < 20 ? 15 : 0 }
+let mixedRanking = ContextStopLabels.rank(mixedRoute, routeType: 3)
+expect(mixedRanking[20..<39].contains { $0.minimumZoom == 10 }, "Quiet rural portions retain labels")
+expect(mixedRanking.filter { $0.minimumZoom <= 10 }.count < mixedRanking.filter { $0.minimumZoom <= 11 }.count,
+       "Progressively reveal more stops")
+expect(mixedRanking == ContextStopLabels.rank(mixedRoute, routeType: 3), "Deterministic ranking")
+expect(ContextStopLabels.rank([], routeType: 3).isEmpty, "Empty route")
+expect(ContextStopLabels.rank(mapLabelStops(1), routeType: 3).first?.terminalRole == 1, "Single stop")
+let closedLoop = mapLabelStops(20) + mapLabelStops(1)
+let loopRanking = ContextStopLabels.rank(closedLoop, routeType: 3)
+expect(loopRanking.first?.terminalRole == 1 && loopRanking.last?.terminalRole == 2,
+       "Repeated endpoint visits receive distinct terminal roles")
+let crossing = [179.99, 180, -179.99].map {
+    ContextStopLabelCandidate(latitude: 0, longitude: $0, connectionScore: 0)
+}
+expect(ContextStopLabels.rank(crossing, routeType: 3)[1].minimumZoom > 10, "Short antimeridian crossing")
+
+let timedStop = try JSONDecoder().decode(SingleTripStopTime.self, from: Data(
+    #"{"stop_id":"hub","name":"Hub","longitude":0,"latitude":0,"timezone":"UTC","scheduled_departure_time_unix_seconds":3600,"schedule_relationship":1}"#.utf8
+))
+var timedState = SingleTripStopState(raw: timedStop, realtimeArrivalTime: 7200, realtimeDepartureTime: 7500,
+                                   realtimeArrivalDifference: nil, realtimeDepartureDifference: nil)
+let mapFormatter = DateFormatter()
+mapFormatter.calendar = Calendar(identifier: .gregorian)
+mapFormatter.locale = Locale(identifier: "en_GB_POSIX")
+mapFormatter.dateFormat = "HH:mm"
+expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 02:05 Hub", "Realtime departure and cancellation")
+timedState.realtimeDepartureTime = nil
+expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 02:00 Hub", "Realtime arrival fallback")
+timedState.realtimeArrivalTime = nil
+expect(timedState.contextMapLabel(tripTimezone: nil, formatter: mapFormatter) == "(X) 01:00 Hub", "Scheduled departure fallback")
+print("Context stop connection decoding, ranking, termini, zoom thresholds and arrival labels passed")
+
+var dateFreeTrip = tripInfoLeg
+dateFreeTrip.tripStartDate = nil
+expect(dateFreeTrip.singleTripInfo != nil && dateFreeTrip.singleTripInfo?.startDate == nil, "Optional service date cannot gate trip info")
+let noCoordinates = try JSONDecoder().decode(SingleTripStopTime.self, from: Data(#"{"stop_id":"x","longitude":null}"#.utf8))
+expect(noCoordinates.latitude == nil && noCoordinates.longitude == nil, "Missing coordinates retain stop calls")
+var rail = tripInfoLeg
+rail.chateau = "nationalrailuk"
+rail.agencyId = "uk:gn"
+rail.tripShortName = "1A23"
+expect(rail.railOperatorName == "Great Northern" && rail.railLogo?.lastPathComponent == "GN-logo.svg", "Namespaced GN branding")
+expect(rail.displayTrainNumber == "1A23" && !rail.railShowsRouteName, "National Rail headcode plus operator")
+rail.agencyId = "EL"
+expect(rail.displayTrainNumber == nil && rail.railShowsRouteName && rail.railLogo?.lastPathComponent == "Elizabeth_line_roundel.png", "Elizabeth line suppresses headcodes and preserves name")
+expect(NationalRailUtils.agencyIconURL(agencyID: nil, agencyName: "First Greater Western", dark: true)?.lastPathComponent == "GreaterWesternRailwayBrighter.svg", "GWR dark logo and alias")
+var first = tripInfoLeg
+first.startTime = "2026-12-28T10:00:00Z"
+first.endTime = "2026-12-28T10:30:00Z"
+first.serviceDeparture = nil
+first.serviceArrival = nil
+first.from?.serviceDeparture = nil
+first.to?.serviceArrival = nil
+let midpoint = directionsDate("2026-12-28T10:15:00Z")!
+expect(first.transitProgress(at: midpoint) == 0.5, "Midpoint marker")
+expect(first.transitProgress(at: directionsDate(first.endTime)!) == nil, "Alighting removes marker")
+first.cancelled = true
+expect(first.transitProgress(at: midpoint) == nil, "Cancelled trip has no marker")
+first.cancelled = false
+var delayed = first
+delayed.serviceArrival = DirectionsEventTime(timetabledTime: first.endTime, estimatedTime: "2026-12-28T10:40:00Z")
+var egress = first
+egress.mode = "WALK"
+egress.startTime = first.endTime
+egress.endTime = "2026-12-28T10:35:00Z"
+let delayedJourney = DirectionsItinerary(startTime: first.startTime!, endTime: egress.endTime!, duration: nil, transfers: nil, legs: [delayed, egress], id: nil)
+expect(delayedJourney.estimatedJourneyEnd == directionsDate("2026-12-28T10:45:00Z"), "Delay propagates through egress")
+expect(!delayedJourney.journeyEnded(at: directionsDate("2026-12-28T10:42:00Z")!), "Delayed walk does not mark journey ended")
+var layer = LayerCategorySettings()
+expect(layer.effectiveRoutesMinZoom("bus") == 11 && layer.effectiveBusLabelsMinZoom == 13, "Bus defaults")
+layer.routesMinZoom = 6
+expect(layer.effectiveRoutesMinZoom("bus") == 8, "Backend bus tile floor")
+layer.routesMinZoom = 14.2
+expect(layer.effectiveBusLabelsMinZoom == 14, "Labels respect shape threshold")
+layer.shapes = false
+expect(!layer.routeLabelsVisible && layer.labelshapes, "Parent route toggle preserves preference")
+layer.stops = false
+expect(!layer.stopLabelsVisible && layer.labelstops, "Parent stop toggle preserves preference")
+let legacyLayerData = try JSONEncoder().encode(LayerCategorySettings())
+let legacyLayer = try JSONDecoder().decode(LayerCategorySettings.self, from: legacyLayerData)
+expect(legacyLayer.routesMinZoom == nil && legacyLayer.effectiveRoutesMinZoom("localrail") == 5, "Old settings preserve default")
+print("Compose parity contracts passed")
+
+let arrivalGuard = Date(timeIntervalSince1970: 100_000)
+expect(!journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(-181), distanceMeters: 0, hasPosition: true), "Early proximity cannot end a journey")
+expect(journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(-180), distanceMeters: 75, hasPosition: true), "Arrival proximity window")
+expect(!journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(3600), distanceMeters: 500, hasPosition: true), "Position away from destination prevents auto-end")
+expect(!journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(899), distanceMeters: nil, hasPosition: false), "Offline completion waits 15 minutes")
+expect(journeyHasArrived(expectedArrival: arrivalGuard, now: arrivalGuard.addingTimeInterval(900), distanceMeters: nil, hasPosition: false), "Offline completion fallback")
+expect(journeyShouldShow(start: arrivalGuard, now: arrivalGuard.addingTimeInterval(-10800), distanceMeters: 5000), "Three-hour five-kilometre guidance window")
+expect(!journeyShouldShow(start: arrivalGuard, now: arrivalGuard.addingTimeInterval(-10801), distanceMeters: 0), "Too early for guidance")
+expect(journeyShouldShow(start: arrivalGuard, now: arrivalGuard, distanceMeters: nil), "Guide after departure even offline")
+let transferFixture = try JSONDecoder().decode(DirectionsItinerary.self, from: Data(#"{"startTime":"2026-12-28T10:00:00Z","endTime":"2026-12-28T11:00:00Z","legs":[{"mode":"RAIL","chateau":"a","to":{"name":"Station","stopId":"a","lat":1,"lon":1,"platform":"4"}},{"mode":"WALK","from":{"lat":1,"lon":1},"to":{"lat":1,"lon":1}},{"mode":"RAIL","chateau":"a","from":{"name":"Station","stopId":"a","lat":1,"lon":1,"platform":"4"}}]}"#.utf8))
+let tf = transferFixture.transferFocus(at: 1)
+expect(tf?.samePlatform == true && tf?.distanceMeters == nil, "Same platform transfer")
+expect(tf?.points.isEmpty == false, "Same platform still has location")
+expect(transferFixture.transferFocus(at: 0) == nil, "Transit segment is not a transfer")
+var differentPlatform = transferFixture
+differentPlatform.legs[2].from?.platform = "5"
+expect(differentPlatform.transferFocus(at: 1)?.samePlatform == false, "Different quay wins over shared station")
+print("Journey tracking and transfer contracts passed")

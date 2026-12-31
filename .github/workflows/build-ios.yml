@@ -59,6 +59,19 @@ jobs:
       - name: Verify departure route filters
         run: Tests/DepartureFilters/run.sh
 
+      - name: Verify evacuation source detail mapping
+        run: |
+          swiftc catenary-ios/Features/Map/Models/EvacuationDetails.swift Tests/EvacuationDetails/main.swift -o "$RUNNER_TEMP/evacuation-details-tests"
+          "$RUNNER_TEMP/evacuation-details-tests"
+
+      - name: Verify map route tile parsing and rail lookup contract
+        run: |
+          swiftc catenary-ios/RouteClickLookup.swift Tests/RouteClick/main.swift -o "$RUNNER_TEMP/route-click-tests"
+          "$RUNNER_TEMP/route-click-tests"
+
+      - name: Verify nearby departure WebSocket contracts
+        run: bash Tests/NearbyDepartures/run.sh
+
       - name: Clear Xcode and SwiftPM state
         shell: bash
         run: |
@@ -88,6 +101,7 @@ jobs:
 
           xcodebuild \
             -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
@@ -107,6 +121,7 @@ jobs:
               -destination "generic/platform=iOS Simulator" \
               -derivedDataPath "$DERIVED_DATA" \
               -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+              -disableAutomaticPackageResolution \
               -skipPackagePluginValidation \
               -skipMacroValidation \
               CODE_SIGNING_ALLOWED=NO \
@@ -147,6 +162,7 @@ jobs:
 
           xcodebuild \
             -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"

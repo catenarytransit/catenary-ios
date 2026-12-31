@@ -23,8 +23,8 @@ struct SingleTripVehicle: Codable, Equatable {
 struct SingleTripStopTime: Codable, Equatable, Identifiable {
     let name: String?
     let stopID: String
-    let longitude: Double
-    let latitude: Double
+    let longitude: Double?
+    let latitude: Double?
     let timezone: String?
     let scheduledArrivalTimeUnixSeconds: Int64?
     let scheduledDepartureTimeUnixSeconds: Int64?
@@ -217,6 +217,9 @@ struct SingleTripDataResponse: Codable, Equatable {
     let color: String?
     let textColor: String?
     let routeID: String?
+    let agencyID: String?
+    let agencyName: String?
+    let chateau: String?
     let vehicle: SingleTripVehicle?
     let tripHeadsign: String?
     let tripShortName: String?
@@ -234,11 +237,15 @@ struct SingleTripDataResponse: Codable, Equatable {
     let alerts: [String: SingleTripAlert]
     let isCancelled: Bool?
     let deleted: Bool?
+    let connections: ContextStopConnections
 
     enum CodingKeys: String, CodingKey {
         case color
         case textColor = "text_color"
         case routeID = "route_id"
+        case agencyID = "agency_id"
+        case agencyName = "agency_name"
+        case chateau
         case vehicle
         case tripHeadsign = "trip_headsign"
         case tripShortName = "trip_short_name"
@@ -263,6 +270,9 @@ struct SingleTripDataResponse: Codable, Equatable {
         color = try container.decodeIfPresent(String.self, forKey: .color)
         textColor = try container.decodeIfPresent(String.self, forKey: .textColor)
         routeID = try container.decodeIfPresent(String.self, forKey: .routeID)
+        agencyID = try container.decodeIfPresent(String.self, forKey: .agencyID)
+        agencyName = try container.decodeIfPresent(String.self, forKey: .agencyName)
+        chateau = try container.decodeIfPresent(String.self, forKey: .chateau)
         vehicle = try container.decodeIfPresent(SingleTripVehicle.self, forKey: .vehicle)
         tripHeadsign = try container.decodeIfPresent(String.self, forKey: .tripHeadsign)
         tripShortName = try container.decodeIfPresent(String.self, forKey: .tripShortName)
@@ -280,6 +290,7 @@ struct SingleTripDataResponse: Codable, Equatable {
         alerts = try container.decodeIfPresent([String: SingleTripAlert].self, forKey: .alerts) ?? [:]
         isCancelled = try container.decodeIfPresent(Bool.self, forKey: .isCancelled)
         deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted)
+        connections = try ContextStopConnections(from: decoder)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -287,6 +298,9 @@ struct SingleTripDataResponse: Codable, Equatable {
         try container.encodeIfPresent(color, forKey: .color)
         try container.encodeIfPresent(textColor, forKey: .textColor)
         try container.encodeIfPresent(routeID, forKey: .routeID)
+        try container.encodeIfPresent(agencyID, forKey: .agencyID)
+        try container.encodeIfPresent(agencyName, forKey: .agencyName)
+        try container.encodeIfPresent(chateau, forKey: .chateau)
         try container.encodeIfPresent(vehicle, forKey: .vehicle)
         try container.encodeIfPresent(tripHeadsign, forKey: .tripHeadsign)
         try container.encodeIfPresent(tripShortName, forKey: .tripShortName)
@@ -304,6 +318,7 @@ struct SingleTripDataResponse: Codable, Equatable {
         try container.encode(alerts, forKey: .alerts)
         try container.encodeIfPresent(isCancelled, forKey: .isCancelled)
         try container.encodeIfPresent(deleted, forKey: .deleted)
+        try connections.encode(to: encoder)
     }
 }
 
@@ -437,6 +452,23 @@ struct SingleTripStopState: Identifiable, Equatable {
     var displayName: String {
         let trimmed = raw.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed?.isEmpty == false ? trimmed! : raw.stopID
+    }
+
+    /// Prefer current realtime times and use the stop's timezone, then
+    /// the trip timezone, just as the timetable does.
+    func contextMapLabel(tripTimezone: String?, formatter: DateFormatter) -> String {
+        let time = realtimeDepartureTime ?? realtimeArrivalTime
+            ?? raw.scheduledDepartureTimeUnixSeconds ?? raw.scheduledArrivalTimeUnixSeconds
+            ?? raw.interpolatedStoptimeUnixSeconds
+        var pieces: [String] = []
+        if isCancelled { pieces.append("(X)") }
+        if let time {
+            formatter.timeZone = TimeZone(identifier: raw.timezone ?? "")
+                ?? TimeZone(identifier: tripTimezone ?? "") ?? .autoupdatingCurrent
+            pieces.append(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(time))))
+        }
+        pieces.append(displayName)
+        return pieces.joined(separator: " ")
     }
 
     var isCancelled: Bool { raw.scheduleRelationship == 1 }

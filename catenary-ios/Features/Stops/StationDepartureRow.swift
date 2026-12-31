@@ -853,7 +853,7 @@ struct StopRouteBadge: View {
         switch mode {
         case .rail: return .railCategory
         case .metro: return .metroCategory
-        case .bus: return .busCategory
+        case .bus, .coach: return .busCategory
         case .other: return .otherCategory
         }
     }

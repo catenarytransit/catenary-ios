@@ -53,11 +53,7 @@ struct MapOverlappingSelectionScreen: View {
                 }
 
                 if routesLoading {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading routes…")
-                    }
-                    .padding(.vertical, 10)
+                    RouteLoadingDots()
                 } else if routesFailed {
                     Button("Retry loading routes") { routeRetry += 1 }
                         .buttonStyle(.borderedProminent)
@@ -90,15 +86,22 @@ struct MapOverlappingSelectionScreen: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 64)
         }
-        .task(id: "\(routeLookup.map { String(describing: $0) } ?? "none")|\(routeRetry)") {
-            guard let routeLookup else { return }
-            routesLoading = true
+        .task(id: LookupTask(lookup: routeLookup, retry: routeRetry)) {
+            guard !Task.isCancelled else { return }
+            routesLoading = routeLookup != nil
             routesFailed = false
             remoteRoutes = []
+            guard let routeLookup else { return }
             do {
                 let results = try await RouteClickAPI.fetch(routeLookup)
                 guard !Task.isCancelled else { return }
-                remoteRoutes = results
+                remoteRoutes = results.map { row in
+                    MapSelectionOption(data: .route(
+                        chateauID: row.chateau, routeID: row.route_id,
+                        colour: row.displayColor,
+                        name: row.displayName, routeType: 2
+                    ))
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -113,7 +116,7 @@ struct MapOverlappingSelectionScreen: View {
         L10n.format(
             "selection.count",
             defaultValue: "Selected: %d",
-            options.count
+            unique(options + remoteRoutes).count
         )
     }
 
@@ -266,6 +269,40 @@ private struct StopSelectionRow: View {
     }
 }
 
+private struct LookupTask: Equatable {
+    let lookup: RouteClickLookup?
+    let retry: Int
+}
+
+private struct RouteLoadingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    @State private var raised = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("Loading routes")
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .frame(width: 6, height: 6)
+                    .offset(y: raised && !reduceMotion ? -4 : 0)
+                    .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.35)
+                        .repeatForever(autoreverses: true).delay(Double(index) * 0.12), value: raised)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 10)
+        .opacity(visible ? 1 : 0)
+        .accessibilityHidden(!visible)
+        .task {
+            do { try await Task.sleep(nanoseconds: 120_000_000) }
+            catch { return }
+            visible = true
+            raised = true
+        }
+    }
+}
+
 private struct RouteSelectionRow: View {
     let selector: MapSelectionSelector
 
@@ -293,8 +330,9 @@ private enum SelectionRouteCategory: Hashable {
     case tram
     case other
     case bus
+    case coach
 
-    static let displayOrder: [SelectionRouteCategory] = [.rail, .metro, .tram, .other, .bus]
+    static let displayOrder: [SelectionRouteCategory] = [.rail, .metro, .tram, .other, .bus, .coach]
 
     var title: LocalizedStringKey {
         switch self {
@@ -303,6 +341,7 @@ private enum SelectionRouteCategory: Hashable {
         case .tram: return "Tram"
         case .other: return "Other"
         case .bus: return "Bus"
+        case .coach: return "Coach"
         }
     }
 
@@ -312,7 +351,7 @@ private enum SelectionRouteCategory: Hashable {
         case .metro: return .metroCategory
         case .tram: return .tramCategory
         case .other: return .otherCategory
-        case .bus: return .busCategory
+        case .bus, .coach: return .busCategory
         }
     }
 }
@@ -337,6 +376,8 @@ private extension MapSelectionSelector {
             return .metro
         case 0:
             return .tram
+        case let type? where (200...209).contains(type):
+            return .coach
         case 3, 11, 700:
             return .bus
         default:
@@ -368,7 +409,7 @@ private func modeColour(_ routeType: Int?) -> Color {
     switch StopTransitMode.from(routeType: routeType) {
     case .rail: return .railCategory
     case .metro: return .metroCategory
-    case .bus: return .busCategory
+    case .bus, .coach: return .busCategory
     case .other: return .otherCategory
     }
 }

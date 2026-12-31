@@ -30,28 +30,37 @@ struct NationalRailAgencyLabel: View {
     let agencyName: String?
     var compact = false
     var showsName = true
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if let resolvedName = NationalRailUtils.resolvedAgencyName(
             agencyID: agencyID,
             agencyName: agencyName
         ) {
-            let iconSize: CGFloat = compact ? 14 : 16
+            let iconSize: CGFloat = compact ? 14 : 20
 
             HStack(spacing: 4) {
                 if let iconURL = NationalRailUtils.agencyIconURL(
                     agencyID: agencyID,
-                    agencyName: agencyName
+                    agencyName: agencyName, dark: colorScheme == .dark
                 ) {
+                    if iconURL.pathExtension.lowercased() == "png" {
+                        AsyncImage(url: iconURL) { image in image.resizable().scaledToFit() } placeholder: {
+                            if !showsName { Text(resolvedName).font(.caption2).lineLimit(1) }
+                        }
+                        .frame(width: iconSize * 1.7, height: iconSize)
+                        .accessibilityLabel(resolvedName)
+                    } else {
                     TransitRemoteSVGImage(
                         url: iconURL,
                         accessibilityLabel: resolvedName,
-                        contentSize: iconSize,
-                        showsPlaceholder: false
+                        contentSize: nil,
+                        showsPlaceholder: !showsName
                     ) {
-                        EmptyView()
+                        Text(resolvedName).font(.caption2).lineLimit(1)
                     }
-                    .frame(width: iconSize, height: iconSize)
+                    .frame(width: iconSize * 1.7, height: iconSize)
+                    }
                 }
 
                 if showsName {

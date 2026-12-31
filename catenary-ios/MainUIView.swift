@@ -234,6 +234,7 @@ struct MainUIView: View {
     @StateObject var locationManager = LocationManager()
     @StateObject private var nearbyPinMapCoordinator = NearbyPinMapCoordinator()
     @State private var isSheetPresented = true
+    @ObservedObject private var activeJourneyStore = ActiveJourneyStore.shared
     @State private var liveSheetHeight: CGFloat = 350
     @State private var collapsedNativeSheetHeight: CGFloat?
     @State private var pendingCollapsedNativeSheetHeight: CGFloat?
@@ -274,7 +275,7 @@ struct MainUIView: View {
                     mapCameraRevision &+= 1
                 }
                 .onOpenURL { url in
-                    viewobject.openDeepLink(url)
+                    if url.host == "maps.catenarymaps.org", url.path == "/journey/active" { viewobject.openActiveJourney() } else { viewobject.openDeepLink(url) }
                     isSheetPresented = true
                 }
                 .catenaryOnChange(of: viewobject.catenaryStack) { _, stack in
@@ -362,6 +363,18 @@ struct MainUIView: View {
                     }
                 }
 
+        }
+        .task(id: activeJourneyStore.active?.snapshot.itinerary.identity) {
+            await activeJourneyStore.observeJourney()
+        }
+        .task {
+            while !Task.isCancelled {
+                activeJourneyStore.refresh(position: locationManager.freshCoordinate)
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+        .onReceive(locationManager.$lastKnownLocation) { _ in
+            activeJourneyStore.refresh(position: locationManager.freshCoordinate)
         }
         .catenaryOnGeometryChange(for: MainViewGeometry.self) { proxy in
             MainViewGeometry(
@@ -1115,8 +1128,9 @@ struct MainUIView: View {
     }
 
     private var floatingToolbarBottomPadding: CGFloat {
-        if usesPortraitPhoneDrawer { return 8 }
-        return usesLeadingPaneLayout ? 15 : 0
+        let bar: CGFloat = activeJourneyStore.guidanceVisible && !viewobject.globalSearchFocused && viewobject.tripPlanner.editing == nil ? 42 : 0
+        if usesPortraitPhoneDrawer { return 8 + bar }
+        return (usesLeadingPaneLayout ? 15 : 0) + bar
     }
 
     private var floatingToolbarYOffset: CGFloat {
@@ -1206,7 +1220,7 @@ struct MainUIView: View {
             return UIEdgeInsets(
                 top: 0,
                 left: leadingPaneWidth + drawerOuterPadding,
-                bottom: 0,
+                bottom: activeJourneyStore.guidanceVisible && !viewobject.globalSearchFocused && viewobject.tripPlanner.editing == nil ? 42 : 0,
                 right: 0
             )
         }
@@ -1216,7 +1230,7 @@ struct MainUIView: View {
         return UIEdgeInsets(
             top: 0,
             left: 0,
-            bottom: mapViewportSize.height / 2,
+            bottom: mapViewportSize.height / 2 + (activeJourneyStore.guidanceVisible && !viewobject.globalSearchFocused && viewobject.tripPlanner.editing == nil ? 42 : 0),
             right: 0
         )
     }

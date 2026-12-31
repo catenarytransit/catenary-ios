@@ -18,8 +18,8 @@ enum NationalRailUtils {
         "CH": AgencyInfo(name: "Chiltern Railways", iconName: nil),
         "VT": AgencyInfo(name: "Avanti West Coast", iconName: nil),
         "HT": AgencyInfo(name: "Hull Trains", iconName: nil),
-        "GN": AgencyInfo(name: "Great Northern", iconName: nil),
-        "TL": AgencyInfo(name: "Thameslink", iconName: nil),
+        "GN": AgencyInfo(name: "Great Northern", iconName: "GN-logo.svg"),
+        "TL": AgencyInfo(name: "Thameslink", iconName: "ThamesLink.svg"),
         "LO": AgencyInfo(name: "London Overground", iconName: "uk-london-overground.svg"),
         "AW": AgencyInfo(name: "Transport for Wales", iconName: nil),
         "SR": AgencyInfo(name: "ScotRail", iconName: nil),
@@ -28,7 +28,7 @@ enum NationalRailUtils {
         "LM": AgencyInfo(name: "West Midlands Railway", iconName: nil),
         "SE": AgencyInfo(name: "Southeastern", iconName: nil),
         "XC": AgencyInfo(name: "CrossCountry", iconName: nil),
-        "XR": AgencyInfo(name: "Elizabeth Line", iconName: "Elizabeth_line_roundel.svg")
+        "XR": AgencyInfo(name: "Elizabeth Line", iconName: "Elizabeth_line_roundel.png")
     ]
 
     private static let agenciesByName: [String: AgencyInfo] = {
@@ -36,12 +36,12 @@ enum NationalRailUtils {
         for info in agenciesByID.values {
             result[normalize(info.name)] = info
         }
-        result["gwr"] = agenciesByID["GWR"]
+        for alias in ["gwr", "first greater western", "first greater western ltd", "great western railway (gwr)"] { result[alias] = agenciesByID["GWR"] }
         return result
     }()
 
     static func agencyInfo(agencyID: String?, agencyName: String?) -> AgencyInfo? {
-        if let agencyID, let value = agenciesByID[agencyID.uppercased()] {
+        if let agencyID = normalizedAgencyID(agencyID), let value = agenciesByID[agencyID] {
             return value
         }
         if let agencyName, let value = agenciesByName[normalize(agencyName)] {
@@ -55,11 +55,12 @@ enum NationalRailUtils {
             ?? nonBlank(agencyName)
     }
 
-    static func agencyIconURL(agencyID: String?, agencyName: String?) -> URL? {
+    static func agencyIconURL(agencyID: String?, agencyName: String?, dark: Bool = false) -> URL? {
         guard let iconName = agencyInfo(agencyID: agencyID, agencyName: agencyName)?.iconName else {
             return nil
         }
-        return URL(string: "https://maps.catenarymaps.org/agencyicons/\(iconName)")
+        let file = dark && iconName == "GreaterWesternRailway.svg" ? "GreaterWesternRailwayBrighter.svg" : iconName
+        return URL(string: "https://maps.catenarymaps.org/agencyicons/\(file)")
     }
 
     static func isElizabethLine(agencyID: String?, agencyName: String?) -> Bool {
@@ -67,6 +68,30 @@ enum NationalRailUtils {
             agencyID: agencyID,
             agencyName: agencyName
         )?.caseInsensitiveCompare("Elizabeth Line") == .orderedSame
+    }
+
+    static func normalizedAgencyID(_ id: String?) -> String? {
+        guard let value = nonBlank(id)?.split(separator: ":").last else { return nil }
+        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return normalized == "EL" ? "XR" : normalized
+    }
+
+    static func routingAgencyID(agencyID: String?, routeID: String?) -> String? {
+        let known = Set(agenciesByID.keys).union(["TW", "ME", "HX"])
+        if let id = normalizedAgencyID(agencyID), known.contains(id) { return id }
+        let prefix = routeID?.split(separator: ":").last?.split(whereSeparator: { $0 == "-" || $0 == "_" }).first
+        if let id = normalizedAgencyID(prefix.map(String.init)), known.contains(id) { return id }
+        return nil
+    }
+
+    static func showsRouteName(agencyID: String?, agencyName: String?) -> Bool {
+        ["TW", "ME", "LO", "XR", "HX"].contains(normalizedAgencyID(agencyID) ?? "") ||
+        ["london overground", "elizabeth line", "merseyrail", "tyne and wear metro", "heathrow express"].contains(normalize(agencyName ?? ""))
+    }
+
+    static func showsTrainNumber(agencyID: String?, agencyName: String?) -> Bool {
+        !["TW", "ME", "LO", "XR"].contains(normalizedAgencyID(agencyID) ?? "") &&
+        !["london overground", "elizabeth line", "merseyrail", "tyne and wear metro"].contains(normalize(agencyName ?? ""))
     }
 
     private static func normalize(_ value: String) -> String {
